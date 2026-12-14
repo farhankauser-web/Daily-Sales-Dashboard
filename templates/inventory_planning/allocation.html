@@ -182,7 +182,7 @@
 const N = n => (n||0).toLocaleString();
 // Cash flow is denominated per region and nothing is converted, so the symbol
 // has to follow the region the container is going to.
-const SYM = {usa:'$', ca:'C$', uk:'£', de:'€', ae:'AED ', sa:'SAR '};
+const SYM = {usa:'$', ca:'C$', uk:'£', de:'€', eu:'€', ae:'AED ', sa:'SAR '};
 function MONEY(v, dp){
   const s = (PREV && SYM[PREV.region]) || '$';
   return s + Number(v||0).toLocaleString(undefined,

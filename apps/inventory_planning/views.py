@@ -5,13 +5,14 @@ import json
 from collections import defaultdict
 from datetime import date
 
-from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_POST
 
 from apps.core.decorators import permission_required
+
+from apps.core.markets import normalize_pool, pool_currency
 
 from .models import DemandInput, InTransitShipment, PlanningSku, Warehouse
 from .planning import build_projection
@@ -68,7 +69,7 @@ def containers(request):
 @permission_required('can_view_inventory')
 def api_containers(request):
     from .models import InTransitShipment
-    region = request.GET.get('region', 'usa')
+    region = normalize_pool(request.GET.get('region', 'usa'))
     show = request.GET.get('show', 'active')
     qs = (InTransitShipment.objects.filter(region=region)
           .select_related('destination').prefetch_related('lines')
@@ -154,7 +155,7 @@ def api_receiving(request):
     over-declaration.
     """
     from .models import InTransitShipment
-    region = request.GET.get('region', 'usa')
+    region = normalize_pool(request.GET.get('region', 'usa'))
     qs = (InTransitShipment.objects
           .filter(region=region)
           .exclude(shipment_id='')
@@ -249,7 +250,7 @@ def api_container_history(request):
     """Archived (received/cancelled) shipments — searchable/filterable."""
     from django.db.models import Q
     from .models import InTransitShipment
-    region = request.GET.get('region', 'usa')
+    region = normalize_pool(request.GET.get('region', 'usa'))
     qs = (InTransitShipment.objects.filter(
             region=region, status__in=['received', 'cancelled'])
           .select_related('destination', 'received_by')
@@ -366,7 +367,7 @@ def runway(request):
 @login_required
 @permission_required('can_view_inventory')
 def api_planner(request):
-    region = request.GET.get('region', 'usa')
+    region = normalize_pool(request.GET.get('region', 'usa'))
     res = build_projection(region)
     # active shipments for the transit panel
     ships = []
@@ -397,7 +398,7 @@ def api_planner(request):
 def api_sync_stock(request):
     """Button: refresh FBA + AWD stock from Amazon now."""
     from .management.commands.sync_planning_inventory import sync_region
-    region = json.loads(request.body or '{}').get('region', 'usa')
+    region = normalize_pool(json.loads(request.body or '{}').get('region', 'usa'))
     try:
         return JsonResponse({'status': 'ok', **sync_region(region)})
     except Exception as exc:
@@ -413,7 +414,7 @@ def import_workbook(request):
     """Upload ops' status-report workbook (SKU master + 3PL stock + transit)."""
     from .importer import import_status_workbook
     f = request.FILES.get('file')
-    region = request.POST.get('region', 'usa')
+    region = normalize_pool(request.POST.get('region', 'usa'))
     if f is None:
         return JsonResponse({'status': 'failed', 'message': 'No file.'},
                             status=400)
@@ -450,7 +451,7 @@ def save_container(request):
         except (ValueError, TypeError):
             return None
 
-    region = d.get('region', 'usa')
+    region = normalize_pool(d.get('region', 'usa'))
     dest = None
     if d.get('destination_code'):
         dest = Warehouse.objects.filter(code=d['destination_code']).first()
@@ -548,7 +549,7 @@ def container_detail(request, pk):
 def warehouses(request):
     """3PL/AWD destinations for the container form dropdown."""
     from .models import Warehouse
-    region = request.GET.get('region', 'usa')
+    region = normalize_pool(request.GET.get('region', 'usa'))
     ws = (Warehouse.objects.filter(region=region, is_active=True)
           .exclude(kind='fba').order_by('kind', 'name'))
     return JsonResponse({'warehouses': [
@@ -574,7 +575,7 @@ def api_warehouse_save(request):
                             status=400)
 
     name = (d.get('name') or '').strip()
-    region = (d.get('region') or 'usa').strip().lower()
+    region = normalize_pool(d.get('region'))
     kind = (d.get('kind') or '3pl').strip().lower()
     if not name:
         return JsonResponse({'status': 'failed',
@@ -613,7 +614,7 @@ def import_master(request):
     """File 1: SKU + PDS + 3PL inventory."""
     from .importer import import_master_file
     f = request.FILES.get('file')
-    region = request.POST.get('region', 'usa')
+    region = normalize_pool(request.POST.get('region', 'usa'))
     if f is None:
         return JsonResponse({'status': 'failed', 'message': 'No file.'}, status=400)
     try:
@@ -634,7 +635,7 @@ def import_containers_view(request):
     """File 2: container manifest → transit."""
     from .importer import import_containers
     f = request.FILES.get('file')
-    region = request.POST.get('region', 'usa')
+    region = normalize_pool(request.POST.get('region', 'usa'))
     if f is None:
         return JsonResponse({'status': 'failed', 'message': 'No file.'}, status=400)
     try:
@@ -654,7 +655,7 @@ def master_template(request):
     from openpyxl import Workbook
     from openpyxl.styles import Font
     from .models import DemandInput, PlanningSku, Warehouse, WarehouseStock
-    region = request.GET.get('region', 'usa')
+    region = normalize_pool(request.GET.get('region', 'usa'))
     tpl_whs = list(Warehouse.objects.filter(region=region, is_active=True,
                                             kind='3pl').order_by('name'))
     wb = Workbook(); ws = wb.active; ws.title = 'Master'
@@ -941,12 +942,11 @@ def packing_list_template(request):
     from openpyxl.worksheet.datavalidation import DataValidation
     from .models import PlanningSku, PurchaseOrder, Supplier
 
-    region = (request.GET.get('region') or 'usa').lower()
+    region = normalize_pool((request.GET.get('region') or 'usa').lower())
     wb = Workbook(); ws = wb.active; ws.title = 'Packing List'
     # No product-name column: the SKU already carries it in the catalogue, and
     # the preview fills it in. Same rule as Category on the PO workbook.
-    cur = (settings.AMAZON_MARKETPLACES.get(region, {}).get('currency')
-           or 'USD')
+    cur = pool_currency(region)
     _xlsx_header(ws, ['SKU', 'Supplier', 'PO Number', 'Boxes', 'P/Box',
                       'Units', 'Total CBM', f'FOB ({cur}/unit)'],
                  [24, 18, 16, 9, 9, 10, 11, 15])
@@ -1061,7 +1061,7 @@ def save_pds(request):
     except (ValueError, KeyError, TypeError):
         return JsonResponse({'error': 'bad payload'}, status=400)
     DemandInput.objects.create(
-        sku=sku, region=d.get('region', 'usa'), pds=pds,
+        sku=sku, region=normalize_pool(d.get('region', 'usa')), pds=pds,
         effective_from=date.today(), entered_by=request.user,
         note='set from planner grid')
     return JsonResponse({'status': 'ok'})
@@ -1078,7 +1078,7 @@ def import_pds(request):
     if f is None:
         return JsonResponse({'status': 'failed', 'message': 'No file.'},
                             status=400)
-    region = request.POST.get('region', 'usa')
+    region = normalize_pool(request.POST.get('region', 'usa'))
     wb = openpyxl.load_workbook(io.BytesIO(f.read()), data_only=True)
     ws = wb.active
     n = 0
@@ -1109,7 +1109,7 @@ def pds_template(request):
     """Download the PDS upload template pre-filled with current SKUs."""
     from openpyxl import Workbook
     from openpyxl.styles import Font
-    region = request.GET.get('region', 'usa')
+    region = normalize_pool(request.GET.get('region', 'usa'))
     wb = Workbook()
     ws = wb.active
     ws.title = 'PDS'
@@ -1135,7 +1135,7 @@ def export_planner(request):
     """Export the current projection grid to xlsx."""
     from openpyxl import Workbook
     from openpyxl.styles import Font
-    region = request.GET.get('region', 'usa')
+    region = normalize_pool(request.GET.get('region', 'usa'))
     res = build_projection(region)
     wb = Workbook()
     ws = wb.active
@@ -1848,7 +1848,7 @@ def api_packing_preview(request):
     # factories. Still accepted, as a fallback for a file with no Supplier
     # column; a row with neither is refused by the preview, by name.
     supplier_id = request.POST.get('supplier') or None
-    region = request.POST.get('region') or 'usa'
+    region = normalize_pool(request.POST.get('region') or 'usa')
     # On a REPLACE re-upload the container's own lines are about to be deleted,
     # so they must be released back into the open balance before checking it —
     # otherwise the container competes with itself and reports a false
@@ -1896,7 +1896,7 @@ def api_packing_commit(request):
     try:
         res = commit_packing_list(container, allocs,
                                   supplier_id=d.get('supplier_id'),
-                                  region=d.get('region') or 'usa',
+                                  region=normalize_pool(d.get('region') or 'usa'),
                                   mode=mode)
     except Exception as exc:
         return JsonResponse({'status': 'failed',
@@ -1953,7 +1953,7 @@ def loading_plan(request):
 @permission_required('can_view_inventory')
 def api_loading_plan(request):
     from .planning import build_loading_plan
-    region = request.GET.get('region', 'usa')
+    region = normalize_pool(request.GET.get('region', 'usa'))
     cover = request.GET.get('cover_days')
     plan = build_loading_plan(
         region,
@@ -1969,7 +1969,7 @@ def loading_plan_export(request):
     from openpyxl import Workbook
     from openpyxl.styles import Font
     from .planning import build_loading_plan
-    region = request.GET.get('region', 'usa')
+    region = normalize_pool(request.GET.get('region', 'usa'))
     cover = request.GET.get('cover_days')
     plan = build_loading_plan(
         region, cover_days=int(cover) if (cover or '').isdigit() else None)
@@ -2015,7 +2015,7 @@ def fba_transfers(request):
 def api_fba_transfers(request):
     from django.db.models import Q
     from .models import FBATransfer
-    region = request.GET.get('region', 'usa')
+    region = normalize_pool(request.GET.get('region', 'usa'))
     qs = (FBATransfer.objects.filter(region=region)
           .select_related('source', 'created_by')
           .prefetch_related('lines').order_by('-created_at'))
@@ -2097,7 +2097,7 @@ def api_fba_transfer_save(request):
                                                 'edited.'}, status=400)
         else:
             t = FBATransfer(created_by=request.user)
-        t.region = d.get('region') or 'usa'
+        t.region = normalize_pool(d.get('region') or 'usa')
         t.source = Warehouse.objects.get(pk=d['source'])
         t.fba_shipment_id = (d.get('shipment_id') or '').strip()[:64]
         t.carrier = (d.get('carrier') or '').strip()[:64]
@@ -2277,7 +2277,7 @@ def import_fba_transfers_view(request):
     from .procurement import _col_map, _find_header, _int, _pick, _txt
 
     f = request.FILES.get('file')
-    region = request.POST.get('region', 'usa')
+    region = normalize_pool(request.POST.get('region', 'usa'))
     if f is None:
         return JsonResponse({'status': 'failed', 'message': 'No file.'},
                             status=400)
@@ -2546,7 +2546,7 @@ def cashflow(request):
 def api_cashflow(request):
     from .cashflow import build_ledger
     from .models import CashFlowPlan
-    region = request.GET.get('region', 'usa')
+    region = normalize_pool(request.GET.get('region', 'usa'))
     data = build_ledger(region)
     plan = CashFlowPlan.objects.filter(region=region).first()
     data['opening_set'] = bool(plan)
@@ -2559,7 +2559,7 @@ def api_cashflow(request):
 @require_POST
 def api_cashflow_refresh(request):
     from .cashflow import refresh_region
-    region = json.loads(request.body or '{}').get('region', 'usa')
+    region = normalize_pool(json.loads(request.body or '{}').get('region', 'usa'))
     r = refresh_region(region)
     return JsonResponse({'status': 'ok', **r,
                          'message': f'{r["containers"]} container payment(s) and '
@@ -2575,7 +2575,7 @@ def api_cashflow_opening(request):
     from datetime import datetime
     from .models import CashFlowPlan
     d = json.loads(request.body)
-    region = d.get('region', 'usa')
+    region = normalize_pool(d.get('region', 'usa'))
 
     def _dt(v):
         try:
@@ -2624,7 +2624,7 @@ def api_cashflow_entry(request):
         if e.auto_source:                 # user touched an auto row → lock it
             e.locked = True
     else:
-        e = CashFlowEntry(region=d.get('region', 'usa'),
+        e = CashFlowEntry(region=normalize_pool(d.get('region', 'usa')),
                           created_by=request.user)
     e.date = dt
     e.direction = 'in' if d.get('direction') == 'in' else 'out'
@@ -2862,7 +2862,7 @@ def api_reserve(request):
                              'message': f'Only {line.available_to_promise:,} '
                              f'units unreserved on this line.'}, status=400)
     POLineReservation.objects.create(
-        po_line=line, region=d.get('region', 'usa'), units=units,
+        po_line=line, region=normalize_pool(d.get('region', 'usa')), units=units,
         note=d.get('note', '')[:128], created_by=request.user)
     return JsonResponse({'status': 'ok', 'message': f'{units:,} units reserved '
                          f'to {d.get("region", "usa").upper()}.'})

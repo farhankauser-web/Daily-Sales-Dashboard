@@ -62,7 +62,7 @@ const CAN_EDIT = {% if can_edit %}true{% else %}false{% endif %};
 let CATS = [], DETAIL = {};
 function csrf(){ const m=document.cookie.match('(^|;)\\s*csrftoken\\s*=\\s*([^;]+)'); return m?m.pop():''; }
 async function reserve(lineId, avail){
-  const region = prompt('Reserve to which region? (usa / uk / ae / sa)', 'usa');
+  const region = prompt('Reserve to which region? (usa / uk / eu / ae / sa)', 'usa');
   if(!region) return;
   const units = parseInt(prompt(`How many units? (up to ${avail} available)`, avail)||0);
   if(!units) return;

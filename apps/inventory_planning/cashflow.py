@@ -25,8 +25,12 @@ def _settlement_events(region: str) -> list[tuple]:
     """Payouts collapsed into settlement events: Amazon pays a big settlement
     plus small same-cycle top-ups a day or two later — those belong to ONE
     disbursement. Returns [(date, total_amount)] oldest→newest."""
+    from apps.core.markets import pool_marketplaces
     from apps.dashboard.models import AmazonPayout
-    rows = list(AmazonPayout.objects.filter(marketplace=region)
+    # Every marketplace selling from this pool, but only in the pool's own
+    # currency: the ledger is never converted (a CAD payout is not USD).
+    rows = list(AmazonPayout.objects.filter(
+                marketplace__in=pool_marketplaces(region, same_currency=True))
                 .order_by('payout_date')
                 .values_list('payout_date', 'amount'))
     events: list[list] = []
@@ -185,8 +189,8 @@ def build_ledger(region: str, horizon: int | None = None) -> dict:
     # Every figure in this ledger is in the region's currency — container FOB is
     # entered that way and nothing is converted. The page hardcoded '$', so a
     # GBP ledger was labelled in dollars.
-    currency = (settings.AMAZON_MARKETPLACES.get(region, {})
-                .get('currency') or 'USD')
+    from apps.core.markets import pool_currency
+    currency = pool_currency(region)
     if horizon is None:
         horizon = horizon_days(region)
     end = date.today() + timedelta(days=horizon)

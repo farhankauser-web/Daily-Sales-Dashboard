@@ -21,7 +21,7 @@ class Warehouse(models.Model):
              ('3pl', '3PL Warehouse'), ('factory', 'Factory / Origin')]
     code        = models.CharField(max_length=32, unique=True)
     name        = models.CharField(max_length=64)
-    region      = models.CharField(max_length=8, default='usa')   # usa/uk/ae/sa
+    region      = models.CharField(max_length=8, default='usa')   # stock pool: apps/core/markets.POOLS
     kind        = models.CharField(max_length=8, choices=KINDS)
     is_active   = models.BooleanField(default=True)
 

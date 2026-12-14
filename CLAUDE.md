@@ -72,6 +72,14 @@ Grep it; do not read it whole. `docs/` says which function to grep for.
   Every push is read back from Walmart; Walmart showing 0 on several SKUs
   Amazon has stock for means something reset Walmart (seen 13–14 Dec 2026),
   and is alerted. Ship node comes from `WALMART_SHIP_NODE` (prod 10001080707).
+- **Marketplace ≠ stock pool.** Sales, PPC, P&L and settlements are per
+  MARKETPLACE (usa, ca, uk, de, fr, …). Inventory, containers, runway,
+  reorder and the cash-flow ledger are per STOCK POOL (usa, uk, eu, ae, sa).
+  Canada sells from the USA pool (Pan-American FBA); DE/FR/IT/ES/NL… from the
+  EU pool, whose FBA stock is read from the DE account. The lists live ONLY in
+  `apps/core/markets.py`; inventory tabs render via `{% region_tabs %}`.
+  Region codes from requests go through `normalize_pool()` (legacy 'de' →
+  'eu'). Money is never summed across currencies (`same_currency=True`).
 
 ## Commands
 

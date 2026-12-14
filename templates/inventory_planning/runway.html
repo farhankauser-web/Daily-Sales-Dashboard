@@ -1,15 +1,11 @@
 {% extends "base/base.html" %}
+{% load ix_tags %}
 {% block title %}Stock Runway{% endblock %}
 {% block nav_inv_runway %}active{% endblock %}
 {% block page_title %}Stock Runway — when do we run short?{% endblock %}
 
 {% block topbar_controls %}
-<div class="mp-selector" id="regionSel">
-  <button data-mp="{{ mp }}" class="mp-btn active" data-r="usa" onclick="setRegion('usa',this)">🇺🇸 USA</button>
-  <button data-mp="{{ mp }}" class="mp-btn" data-r="uk" onclick="setRegion('uk',this)">🇬🇧 UK</button>
-  <button data-mp="{{ mp }}" class="mp-btn" data-r="ae" onclick="setRegion('ae',this)">🇦🇪 UAE</button>
-  <button data-mp="{{ mp }}" class="mp-btn" data-r="sa" onclick="setRegion('sa',this)">🇸🇦 KSA</button>
-</div>
+{% region_tabs %}
 {% endblock %}
 
 {% block extra_head %}
@@ -111,7 +107,7 @@
 const U_API = "{% url 'inventory_planning:api_planner' %}";
 const CAN_EDIT = {{ can_edit|yesno:"true,false" }};
 let curRegion='usa', data=null, horizon=120, curFilter='', sortKey='', sortDir=1;
-const FLAG={usa:'🇺🇸',uk:'🇬🇧',ae:'🇦🇪',sa:'🇸🇦'};
+const FLAG={usa:'🇺🇸',uk:'🇬🇧',eu:'🇪🇺',ae:'🇦🇪',sa:'🇸🇦'};
 function csrf(){ return document.cookie.split('; ').find(c=>c.startsWith('csrftoken='))?.split('=')[1]||''; }
 function esc(s){ const d=document.createElement('div'); d.textContent=s??''; return d.innerHTML; }
 function n(v){ return (v===null||v===undefined||v==='')?'—':Number(v).toLocaleString('en-US'); }

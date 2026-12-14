@@ -34,12 +34,18 @@ def _is_amazon_alias(sku: str) -> bool:
 
 
 def sync_region(region: str) -> dict:
+    """Refresh one STOCK POOL's FBA (+AWD) stock. `region` is a pool code
+    (usa/uk/eu/ae/sa; legacy 'de' means 'eu'). The stock is read from the
+    pool's inventory marketplace: EU stock comes from the DE account
+    (Pan-European FBA). Canada has no pool: it sells from US stock."""
     from apps.amazon_api.models import AmazonAPIConfig
     from apps.amazon_api.services import SPAPIClient
+    from apps.core.markets import inventory_marketplace, normalize_pool
     from apps.inventory_planning.models import Warehouse, WarehouseStock
 
-    cfg = AmazonAPIConfig.objects.filter(marketplace=region,
-                                         is_active=True).first()
+    region = normalize_pool(region)
+    cfg = AmazonAPIConfig.objects.filter(
+        marketplace=inventory_marketplace(region), is_active=True).first()
     if not cfg:
         return {'region': region, 'error': 'no active SP-API config'}
     client = SPAPIClient(cfg)
@@ -166,9 +172,14 @@ class Command(BaseCommand):
     def _run(self, opts):
         from apps.amazon_api.models import AmazonAPIConfig
         if opts['all']:
-            regions = list(AmazonAPIConfig.objects
-                           .filter(is_active=True)
-                           .values_list('marketplace', flat=True))
+            # Every stock pool whose inventory account is configured. Iterating
+            # marketplaces instead would sync 'ca' (no stock of its own) and
+            # file DE stock under 'de' instead of the EU pool.
+            from apps.core.markets import pool_for_inventory_marketplace
+            active = (AmazonAPIConfig.objects.filter(is_active=True)
+                      .values_list('marketplace', flat=True))
+            regions = [p for p in (pool_for_inventory_marketplace(m)
+                                   for m in active) if p]
         else:
             regions = [opts['region']]
         for r in regions:

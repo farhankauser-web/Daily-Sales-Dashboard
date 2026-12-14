@@ -1,15 +1,11 @@
 {% extends "base/base.html" %}
+{% load ix_tags %}
 {% block title %}Cash Flow{% endblock %}
 {% block nav_inv_cashflow %}active{% endblock %}
 {% block page_title %}Cash Flow Planner{% endblock %}
 
 {% block topbar_controls %}
-<div class="mp-selector" id="regionSel">
-  <button data-mp="{{ mp }}" class="mp-btn active" data-r="usa" onclick="setRegion('usa',this)">🇺🇸 USA</button>
-  <button data-mp="{{ mp }}" class="mp-btn" data-r="uk" onclick="setRegion('uk',this)">🇬🇧 UK</button>
-  <button data-mp="{{ mp }}" class="mp-btn" data-r="ae" onclick="setRegion('ae',this)">🇦🇪 UAE</button>
-  <button data-mp="{{ mp }}" class="mp-btn" data-r="sa" onclick="setRegion('sa',this)">🇸🇦 KSA</button>
-</div>
+{% region_tabs %}
 {% endblock %}
 
 {% block topbar_actions %}
@@ -137,7 +133,7 @@
 // Every figure in this ledger is in the region's own currency — container FOB
 // is entered that way and nothing is converted. This was hardcoded to '$', so
 // a GBP ledger was labelled in dollars.
-const SYM = {usa:'$', ca:'C$', uk:'£', de:'€', ae:'AED ', sa:'SAR '};
+const SYM = {usa:'$', ca:'C$', uk:'£', de:'€', eu:'€', ae:'AED ', sa:'SAR '};
 let CUR = '$';
 const M = n => CUR+Math.abs(n||0).toLocaleString(undefined,{maximumFractionDigits:0});
 // accounting style: negatives in ( )

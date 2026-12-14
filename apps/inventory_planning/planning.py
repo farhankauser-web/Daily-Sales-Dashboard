@@ -22,6 +22,8 @@ DEFAULT_TARGET_DAYS = 40
 LEAD_LEGS = {
     'usa': {'production': 90, 'sea': 45, 'port_to_wh': 10},
     'uk':  {'production': 90, 'sea': 45, 'port_to_wh': 10},
+    # EU pool (Pan-EU, landed at DE). Same lane as UK until measured.
+    'eu':  {'production': 90, 'sea': 45, 'port_to_wh': 10},
     'ae':  {'production': 90, 'sea': 15, 'port_to_wh': 10},
     'sa':  {'production': 90, 'sea': 15, 'port_to_wh': 10},
 }
@@ -46,15 +48,19 @@ def target_days_for(tier: str) -> int:
 
 
 def _ads_windows(region: str) -> dict[str, tuple]:
-    """{sku: (avg7, avg30, avg90)} units/day from DailySkuSnapshot."""
+    """{sku: (avg7, avg30, avg90)} units/day from DailySkuSnapshot, summed
+    over every marketplace that sells from this stock pool (EU pool = DE +
+    FR + IT + …; USA pool = USA + Canada, Pan-American FBA)."""
     from django.db.models import Sum
+    from apps.core.markets import pool_marketplaces
     from apps.dashboard.models import DailySkuSnapshot
     end = date.today() - timedelta(days=1)
     out: dict[str, list] = defaultdict(lambda: [0.0, 0.0, 0.0])
     for i, win in enumerate((7, 30, 90)):
         start = end - timedelta(days=win - 1)
         rows = (DailySkuSnapshot.objects
-                .filter(marketplace=region, date__gte=start, date__lte=end)
+                .filter(marketplace__in=pool_marketplaces(region),
+                        date__gte=start, date__lte=end)
                 .values('sku').annotate(q=Sum('qty')))
         for r in rows:
             out[r['sku'].upper()][i] = (r['q'] or 0) / win

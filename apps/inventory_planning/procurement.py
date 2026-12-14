@@ -471,7 +471,8 @@ def opening_lines_for(supplier_id, category=None) -> list:
 # and it is the label the factory applies once a container's region is known.
 
 REGION_SHEETS = {'amazon usa': 'usa', 'amazon uk': 'uk', 'amazon uae': 'ae',
-                 'ksa': 'sa', 'amazon de': 'de'}
+                 'ksa': 'sa', 'amazon de': 'eu',
+                 'amazon eu': 'eu'}
 
 
 @transaction.atomic
@@ -684,9 +685,8 @@ def preview_packing_list(rows, supplier_id, region, container_size='',
     # FOB is entered in the REGION's currency — that is the ledger this
     # container's payment lands in, so no conversion happens anywhere and the
     # figure must never be summed across regions.
-    from django.conf import settings
-    currency = (settings.AMAZON_MARKETPLACES.get(region, {})
-                .get('currency') or 'USD')
+    from apps.core.markets import pool_currency
+    currency = pool_currency(region)
 
     out = {'supplier': supplier.name if supplier else '',
            'supplier_id': supplier.pk if supplier else None,

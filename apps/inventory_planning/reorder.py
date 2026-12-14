@@ -14,7 +14,10 @@ from datetime import date, timedelta
 
 from django.db import transaction
 
-REGIONS = ['usa', 'uk', 'ae', 'sa']
+from apps.core.markets import pool_codes
+
+# Every stock pool (USA, UK, EU, UAE, KSA) — see apps/core/markets.py.
+REGIONS = pool_codes()
 
 
 def _supplier_and_fob(sku: str):

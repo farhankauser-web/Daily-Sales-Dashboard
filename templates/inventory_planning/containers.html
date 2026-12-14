@@ -1,15 +1,11 @@
 {% extends "base/base.html" %}
+{% load ix_tags %}
 {% block title %}Containers{% endblock %}
 {% block nav_inv_containers %}active{% endblock %}
 {% block page_title %}Containers — In Transit{% endblock %}
 
 {% block topbar_controls %}
-<div class="mp-selector" id="regionSel">
-  <button data-mp="{{ mp }}" class="mp-btn active" data-r="usa" onclick="setRegion('usa',this)">🇺🇸 USA</button>
-  <button data-mp="{{ mp }}" class="mp-btn" data-r="uk" onclick="setRegion('uk',this)">🇬🇧 UK</button>
-  <button data-mp="{{ mp }}" class="mp-btn" data-r="ae" onclick="setRegion('ae',this)">🇦🇪 UAE</button>
-  <button data-mp="{{ mp }}" class="mp-btn" data-r="sa" onclick="setRegion('sa',this)">🇸🇦 KSA</button>
-</div>
+{% region_tabs %}
 {% endblock %}
 
 {% block topbar_actions %}

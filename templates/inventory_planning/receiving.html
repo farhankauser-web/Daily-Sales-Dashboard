@@ -1,15 +1,11 @@
 {% extends "base/base.html" %}
+{% load ix_tags %}
 {% block title %}Receiving{% endblock %}
 {% block nav_inv_receiving %}active{% endblock %}
 {% block page_title %}Receiving — containers Amazon is counting in{% endblock %}
 
 {% block topbar_controls %}
-<div class="mp-selector" id="regionSel">
-  <button class="mp-btn active" onclick="setRegion('usa',this)">🇺🇸 USA</button>
-  <button class="mp-btn" onclick="setRegion('uk',this)">🇬🇧 UK</button>
-  <button class="mp-btn" onclick="setRegion('ae',this)">🇦🇪 UAE</button>
-  <button class="mp-btn" onclick="setRegion('sa',this)">🇸🇦 KSA</button>
-</div>
+{% region_tabs %}
 {% endblock %}
 
 {% block topbar_actions %}
