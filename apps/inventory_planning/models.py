@@ -804,7 +804,10 @@ class PackAssembly(models.Model):
 
     class Meta:
         ordering = ['assembled_sku']
-        indexes = [models.Index(fields=['assembled_sku'])]
+        # Named as migration 0014 created it, so the model and the database
+        # agree and makemigrations stays clean.
+        indexes = [models.Index(fields=['assembled_sku'],
+                                name='inv_pack_asm_sku_idx')]
 
     def __str__(self):
         return (f'{self.assembled_sku} = {self.component_per_pack}× '

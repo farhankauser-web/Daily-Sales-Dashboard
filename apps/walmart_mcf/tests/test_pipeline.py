@@ -283,6 +283,14 @@ class TrackingTests(TestCase):
     def test_upload_then_never_reupload(self, MockWC):
         wc = MockWC.return_value
         wc.update_shipping.return_value = {}
+        # Walmart still shows the 2 units open. A bare Mock here reads as an
+        # order with no lines left open → "fully settled, tracking missing",
+        # which is the rejected-tracking path, not the upload path.
+        wc.get_order.return_value = {'order': {'orderLines': {'orderLine': [{
+            'lineNumber': '1', 'orderLineQuantity': {'amount': '2'},
+            'orderLineStatuses': {'orderLineStatus': [{
+                'status': 'Acknowledged', 'statusQuantity': {'amount': '2'}}]},
+        }]}}}
         order, mcf, pkg = self._shipped_order()
 
         res = pipeline.upload_tracking()

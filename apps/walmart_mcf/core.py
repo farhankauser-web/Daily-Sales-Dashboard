@@ -186,19 +186,10 @@ def new_correlation_id() -> str:
 
 def notify_admin(subject: str, body: str) -> None:
     """
-    Email the configured admins (WALMART_MCF_ALERT_EMAILS or settings.ADMINS).
-    Falls back to a WARNING log line when email isn't configured — a
-    notification failure must never break order processing.
+    Tell a human: the alert goes on the Pulse Alerts page and is emailed when
+    SMTP is configured (apps.core.alerts). A notification failure must never
+    break order processing.
     """
-    recipients = getattr(settings, 'WALMART_MCF_ALERT_EMAILS', None) or \
-        [a[1] for a in getattr(settings, 'ADMINS', [])]
-    logger.warning('[WM-MCF ALERT] %s — %s', subject, body[:500])
-    if not recipients or not getattr(settings, 'EMAIL_HOST', ''):
-        return
-    try:
-        from django.core.mail import send_mail
-        send_mail(f'[Walmart-MCF] {subject}', body,
-                  getattr(settings, 'DEFAULT_FROM_EMAIL', 'alerts@infinitee.biz'),
-                  recipients, fail_silently=True)
-    except Exception:
-        logger.exception('notify_admin email failed')
+    from apps.core.alerts import raise_alert
+    raise_alert(subject, body, category='system', marketplace='usa',
+                email_prefix='[Walmart-MCF]')

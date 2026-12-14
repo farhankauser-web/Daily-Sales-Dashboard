@@ -222,6 +222,19 @@ WALMART_SHIP_NODE         = os.environ.get('WALMART_SHIP_NODE', '').strip()
 WALMART_MCF_ALERT_EMAILS  = [e for e in os.environ.get(
     'WALMART_MCF_ALERT_EMAILS', '').split(',') if e.strip()]
 
+# ── Alerts & email ─────────────────────────────────────────────────────────
+# Alerts always appear on the Pulse Alerts page. They are ALSO emailed once
+# EMAIL_HOST and ALERT_EMAILS are set in .env (e.g. Google Workspace SMTP
+# with an app password, or Amazon SES SMTP). Blank EMAIL_HOST = no email.
+ALERT_EMAILS        = [e.strip() for e in os.environ.get('ALERT_EMAILS', '')
+                       .split(',') if e.strip()]
+EMAIL_HOST          = os.environ.get('EMAIL_HOST', '')
+EMAIL_PORT          = int(os.environ.get('EMAIL_PORT', '587'))
+EMAIL_HOST_USER     = os.environ.get('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS       = os.environ.get('EMAIL_USE_TLS', 'true').lower() == 'true'
+DEFAULT_FROM_EMAIL  = os.environ.get('DEFAULT_FROM_EMAIL', 'alerts@infinitee.biz')
+
 CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
 
 LOGS_DIR = BASE_DIR / 'logs'

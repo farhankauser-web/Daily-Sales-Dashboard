@@ -99,6 +99,19 @@ MAILTO=""
 # Daily report run: FBA stock that cannot ship blank-box + ambiguous duplicates
 50 6 * * * cd $APP && $PYTHON $MANAGE walmart_sync_inventory --report-gaps >> $LOG/walmart_mcf.log 2>&1
 
+# Amazon FBA/AWD stock into the Inventory Planner, every stock pool
+# (USA, UK, EU, UAE, KSA). Before 14 Dec 2026 this only ran when someone
+# pressed "Refresh Amazon Stock", so planner stock went stale.
+10 7,19 * * * cd $APP && $PYTHON $MANAGE sync_planning_inventory --all >> $LOG/planning_stock.log 2>&1
+
+# Disk guard: Pulse Alerts page (and email when SMTP is set) at 85% / 95%.
+# The disk filled on 13 Dec 2026 and took PostgreSQL down for ~24 h.
+5 * * * * cd $APP && $PYTHON $MANAGE check_disk --threshold 85 >> $LOG/check_disk.log 2>&1
+
+# Raw Walmart/Amazon API call log: keep 90 days (order state, audit events
+# and error logs are not touched).
+20 3 * * 0 cd $APP && $PYTHON $MANAGE prune_api_logs --days 90 >> $LOG/walmart_mcf.log 2>&1
+
 */30 * * * * cd $APP && for R in uk ae sa; do $PYTHON $MANAGE sync_today_ppc --marketplace $R; done >> $LOG/ppc_today.log 2>&1
 0  2 * * *   cd $APP && $PYTHON $MANAGE backfill_ppc --marketplace uk --days 7 >> $LOG/ppc_daily.log 2>&1
 40 2 * * *   cd $APP && $PYTHON $MANAGE backfill_ppc --marketplace ae --days 7 >> $LOG/ppc_daily.log 2>&1
