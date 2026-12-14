@@ -32,6 +32,10 @@ _API_ENDPOINTS = {
     'ca':  'https://advertising-api.amazon.com',
     'uk':  'https://advertising-api-eu.amazon.com',
     'de':  'https://advertising-api-eu.amazon.com',
+    'fr':  'https://advertising-api-eu.amazon.com',
+    'it':  'https://advertising-api-eu.amazon.com',
+    'es':  'https://advertising-api-eu.amazon.com',
+    'nl':  'https://advertising-api-eu.amazon.com',
     'ae':  'https://advertising-api-eu.amazon.com',
     'sa':  'https://advertising-api-eu.amazon.com',
 }

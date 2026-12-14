@@ -9,7 +9,7 @@
   <button data-mp="{{ mp }}" class="mp-btn {% if mp == marketplace %}active{% endif %}"
           onclick="location.href='?mp={{ mp }}'">
     {% if mp == 'usa' %}🇺🇸 USA{% elif mp == 'ca' %}🇨🇦 CA{% elif mp == 'uk' %}🇬🇧 UK
-    {% elif mp == 'de' %}🇩🇪 DE{% elif mp == 'ae' %}🇦🇪 UAE{% elif mp == 'sa' %}🇸🇦 KSA
+    {% elif mp == 'de' %}🇩🇪 DE{% elif mp == 'fr' %}🇫🇷 FR{% elif mp == 'it' %}🇮🇹 IT{% elif mp == 'es' %}🇪🇸 ES{% elif mp == 'nl' %}🇳🇱 NL{% elif mp == 'ae' %}🇦🇪 UAE{% elif mp == 'sa' %}🇸🇦 KSA
     {% else %}{{ mp|upper }}{% endif %}
   </button>
   {% endfor %}

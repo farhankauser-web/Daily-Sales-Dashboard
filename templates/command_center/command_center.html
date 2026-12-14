@@ -165,7 +165,7 @@ const grid = GridStack.init({
 }, document.getElementById('grid'));
 
 // Per-region currency; the unified "All" view stays in USD.
-const CUR={usa:'$',ca:'$',uk:'£',ae:'AED ',sa:'SAR ',de:'€'};
+const CUR={usa:'$',ca:'$',uk:'£',ae:'AED ',sa:'SAR ',de:'€', fr:'€', it:'€', es:'€', nl:'€'};
 function curSym(mp){ return CUR[mp] || '$'; }
 function money(n,mp){ n=+n||0;
   const sym = curSym(mp || (REGION!=='all'?REGION:null));
@@ -250,7 +250,7 @@ const RENDER = {
   },
   marketplace_split(body,d,el){
     if(d.error) return RENDER._default(body,d);
-    const names={usa:'🇺🇸 USA',uk:'🇬🇧 UK',ae:'🇦🇪 UAE',sa:'🇸🇦 KSA',ca:'🇨🇦 CA',de:'🇩🇪 DE'};
+    const names={usa:'🇺🇸 USA',uk:'🇬🇧 UK',ae:'🇦🇪 UAE',sa:'🇸🇦 KSA',ca:'🇨🇦 CA',de:'🇩🇪 DE', fr:'🇫🇷 FR', it:'🇮🇹 IT', es:'🇪🇸 ES', nl:'🇳🇱 NL'};
     body.innerHTML = `<div style="display:flex;gap:12px;align-items:center;height:100%">
       <div style="width:110px"><canvas></canvas></div>
       <div style="flex:1">${(d.slices||[]).map(s=>{
@@ -260,7 +260,7 @@ const RENDER = {
   },
   scorecard(body,d,el){
     if(d.error) return RENDER._default(body,d);
-    const names={usa:'🇺🇸 USA',uk:'🇬🇧 UK',ae:'🇦🇪 UAE',sa:'🇸🇦 KSA',ca:'🇨🇦 CA',de:'🇩🇪 DE'};
+    const names={usa:'🇺🇸 USA',uk:'🇬🇧 UK',ae:'🇦🇪 UAE',sa:'🇸🇦 KSA',ca:'🇨🇦 CA',de:'🇩🇪 DE', fr:'🇫🇷 FR', it:'🇮🇹 IT', es:'🇪🇸 ES', nl:'🇳🇱 NL'};
     body.classList.add('pad0');
     // GM here is contribution margin AFTER ad spend (sync.py: GM = CM − PPC),
     // so it is the bottom line — there is no further "net" to subtract.

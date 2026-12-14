@@ -9,7 +9,9 @@ from django.conf import settings
 class Product(models.Model):
     MARKETPLACE_CHOICES = [
         ('usa', '🇺🇸 USA'), ('ca', '🇨🇦 Canada'), ('uk', '🇬🇧 UK'),
-        ('de', '🇩🇪 Germany'), ('ae', '🇦🇪 UAE'), ('sa', '🇸🇦 KSA'),
+        ('de', '🇩🇪 Germany'), ('fr', '🇫🇷 France'), ('it', '🇮🇹 Italy'),
+        ('es', '🇪🇸 Spain'), ('nl', '🇳🇱 Netherlands'),
+        ('ae', '🇦🇪 UAE'), ('sa', '🇸🇦 KSA'),
     ]
     STATUS_CHOICES = [
         ('active', 'Active'), ('inactive', 'Inactive'),
@@ -145,6 +147,10 @@ class MonthlyTarget(models.Model):
         ('ca',  '🇨🇦 Canada'),
         ('uk',  '🇬🇧 United Kingdom'),
         ('de',  '🇩🇪 Germany'),
+        ('fr',  '🇫🇷 France'),
+        ('it',  '🇮🇹 Italy'),
+        ('es',  '🇪🇸 Spain'),
+        ('nl',  '🇳🇱 Netherlands'),
         ('ae',  '🇦🇪 UAE'),
         ('sa',  '🇸🇦 Saudi Arabia'),
     ]

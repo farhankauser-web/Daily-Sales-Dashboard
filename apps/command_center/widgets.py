@@ -10,8 +10,9 @@ from datetime import timedelta
 from django.db.models import Sum, Count, Max
 from django.utils import timezone
 
-MARKETPLACES = ['usa', 'uk', 'ae', 'sa', 'ca', 'de']
-FLAG = {'usa': '🇺🇸', 'uk': '🇬🇧', 'ae': '🇦🇪', 'sa': '🇸🇦', 'ca': '🇨🇦', 'de': '🇩🇪'}
+MARKETPLACES = ['usa', 'uk', 'ae', 'sa', 'ca', 'de', 'fr', 'it', 'es', 'nl']
+FLAG = {'usa': '🇺🇸', 'uk': '🇬🇧', 'ae': '🇦🇪', 'sa': '🇸🇦', 'ca': '🇨🇦', 'de': '🇩🇪',
+        'fr': '🇫🇷', 'it': '🇮🇹', 'es': '🇪🇸', 'nl': '🇳🇱'}
 
 # ── Catalog ────────────────────────────────────────────────────────────────
 # w/h are Gridstack cells (12-col grid). category groups them in the drawer.

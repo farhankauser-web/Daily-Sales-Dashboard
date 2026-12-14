@@ -112,10 +112,18 @@ MAILTO=""
 # and error logs are not touched).
 20 3 * * 0 cd $APP && $PYTHON $MANAGE prune_api_logs --days 90 >> $LOG/walmart_mcf.log 2>&1
 
-*/30 * * * * cd $APP && for R in uk ae sa; do $PYTHON $MANAGE sync_today_ppc --marketplace $R; done >> $LOG/ppc_today.log 2>&1
+# Every non-USA marketplace with an Ads profile. DE had no Ads profile and was
+# missing from this list until 14 Dec 2026, so DE PPC was never pulled.
+*/30 * * * * cd $APP && for R in uk de fr it es nl ca ae sa; do $PYTHON $MANAGE sync_today_ppc --marketplace $R; done >> $LOG/ppc_today.log 2>&1
 0  2 * * *   cd $APP && $PYTHON $MANAGE backfill_ppc --marketplace uk --days 7 >> $LOG/ppc_daily.log 2>&1
 40 2 * * *   cd $APP && $PYTHON $MANAGE backfill_ppc --marketplace ae --days 7 >> $LOG/ppc_daily.log 2>&1
 20 3 * * *   cd $APP && $PYTHON $MANAGE backfill_ppc --marketplace sa --days 7 >> $LOG/ppc_daily.log 2>&1
+40 3 * * *   cd $APP && $PYTHON $MANAGE backfill_ppc --marketplace de --days 7 >> $LOG/ppc_daily.log 2>&1
+0 4 * * *   cd $APP && $PYTHON $MANAGE backfill_ppc --marketplace fr --days 7 >> $LOG/ppc_daily.log 2>&1
+15 4 * * *   cd $APP && $PYTHON $MANAGE backfill_ppc --marketplace it --days 7 >> $LOG/ppc_daily.log 2>&1
+30 4 * * *   cd $APP && $PYTHON $MANAGE backfill_ppc --marketplace es --days 7 >> $LOG/ppc_daily.log 2>&1
+45 4 * * *   cd $APP && $PYTHON $MANAGE backfill_ppc --marketplace nl --days 7 >> $LOG/ppc_daily.log 2>&1
+15 5 * * *   cd $APP && $PYTHON $MANAGE backfill_ppc --marketplace ca --days 7 >> $LOG/ppc_daily.log 2>&1
 
 # ── FBA Fee Intelligence → FbaFeeComponent (Data Kiosk economics) ────────────
 # Rolling 10-day re-fetch across all marketplaces. Amazon's economics data

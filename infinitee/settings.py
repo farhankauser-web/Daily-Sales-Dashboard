@@ -179,6 +179,11 @@ AMAZON_MARKETPLACES = {
     'ca':  {'id': 'A2EUQ1WTGCTBG2', 'region': 'us-east-1', 'endpoint': 'https://sellingpartnerapi-na.amazon.com', 'timezone': 'America/Toronto', 'currency': 'CAD'},
     'uk':  {'id': 'A1F83G8C2ARO7P', 'region': 'eu-west-1', 'endpoint': 'https://sellingpartnerapi-eu.amazon.com', 'timezone': 'Europe/London', 'currency': 'GBP', 'vat': 0.20},
     'de':  {'id': 'A1PA6795UKMFR9', 'region': 'eu-west-1', 'endpoint': 'https://sellingpartnerapi-eu.amazon.com', 'timezone': 'Europe/Berlin', 'currency': 'EUR', 'vat': 0.19},
+    # Pan-European FBA: same seller account as DE, stock held in the EU pool
+    'fr':  {'id': 'A13V1IB3VIYZZH', 'region': 'eu-west-1', 'endpoint': 'https://sellingpartnerapi-eu.amazon.com', 'timezone': 'Europe/Paris', 'currency': 'EUR', 'vat': 0.20},
+    'it':  {'id': 'APJ6JRA9NG5V4',  'region': 'eu-west-1', 'endpoint': 'https://sellingpartnerapi-eu.amazon.com', 'timezone': 'Europe/Rome', 'currency': 'EUR', 'vat': 0.22},
+    'es':  {'id': 'A1RKKUPIHCS9HS', 'region': 'eu-west-1', 'endpoint': 'https://sellingpartnerapi-eu.amazon.com', 'timezone': 'Europe/Madrid', 'currency': 'EUR', 'vat': 0.21},
+    'nl':  {'id': 'A1805IZSGTT6HS', 'region': 'eu-west-1', 'endpoint': 'https://sellingpartnerapi-eu.amazon.com', 'timezone': 'Europe/Amsterdam', 'currency': 'EUR', 'vat': 0.21},
     'ae':  {'id': 'A2VIGQ35RCS4UG', 'region': 'eu-west-1', 'endpoint': 'https://sellingpartnerapi-eu.amazon.com', 'timezone': 'Asia/Dubai', 'currency': 'AED', 'vat': 0.05},
     'sa':  {'id': 'A17E79C6D8DWNP', 'region': 'eu-west-1', 'endpoint': 'https://sellingpartnerapi-eu.amazon.com', 'timezone': 'Asia/Riyadh', 'currency': 'SAR', 'vat': 0.15},
 }

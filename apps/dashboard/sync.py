@@ -33,7 +33,7 @@ def _local_zone(marketplace: str) -> ZoneInfo:
 _CHANNEL_DOMAINS = {
     'usa': 'amazon.com',   'ca': 'amazon.ca',    'mx': 'amazon.com.mx',
     'uk':  'amazon.co.uk', 'de': 'amazon.de',    'fr': 'amazon.fr',
-    'it':  'amazon.it',    'es': 'amazon.es',
+    'it':  'amazon.it',    'es': 'amazon.es',    'nl': 'amazon.nl',
     'ae':  'amazon.ae',    'sa': 'amazon.sa',
 }
 

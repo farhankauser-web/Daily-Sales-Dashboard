@@ -11,7 +11,7 @@
     {% if mp == 'usa' %}🇺🇸 USA
     {% elif mp == 'ca'  %}🇨🇦 CA
     {% elif mp == 'uk'  %}🇬🇧 UK
-    {% elif mp == 'de'  %}🇩🇪 DE
+    {% elif mp == 'de'  %}🇩🇪 DE{% elif mp == 'fr' %}🇫🇷 FR{% elif mp == 'it' %}🇮🇹 IT{% elif mp == 'es' %}🇪🇸 ES{% elif mp == 'nl' %}🇳🇱 NL
     {% elif mp == 'ae'  %}🇦🇪 UAE
     {% elif mp == 'sa'  %}🇸🇦 KSA
     {% else %}{{ mp|upper }}{% endif %}
@@ -1146,7 +1146,7 @@ function renderMD(md){
 // is simply wrong, and mentally converting while reading a report is where
 // mistakes get made. Every fmt() call is scoped to the selected marketplace,
 // so switching region re-renders with the right symbol.
-const CURRENCY = { usa:'$', ca:'C$', uk:'£', de:'€', ae:'AED ', sa:'SAR ' };
+const CURRENCY = { usa:'$', ca:'C$', uk:'£', de:'€', fr:'€', it:'€', es:'€', nl:'€', ae:'AED ', sa:'SAR ' };
 const curSym = () => CURRENCY[currentMP] || '$';
 const fmt = v => curSym() + Number(v).toLocaleString('en-US', {minimumFractionDigits:0, maximumFractionDigits:0});
 const pct = v => Number(v).toFixed(2) + '%';

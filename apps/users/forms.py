@@ -10,7 +10,8 @@ from .models import User, Role
 def _marketplace_choices():
     """[(code, '🇺🇸 USA'), ...] from settings.AMAZON_MARKETPLACES."""
     flags = {'usa': '🇺🇸 USA', 'ca': '🇨🇦 CA', 'uk': '🇬🇧 UK',
-              'de': '🇩🇪 DE', 'ae': '🇦🇪 UAE', 'sa': '🇸🇦 KSA'}
+              'de': '🇩🇪 DE', 'fr': '🇫🇷 FR', 'it': '🇮🇹 IT',
+              'es': '🇪🇸 ES', 'nl': '🇳🇱 NL', 'ae': '🇦🇪 UAE', 'sa': '🇸🇦 KSA'}
     out = []
     for code in (getattr(settings, 'AMAZON_MARKETPLACES', {}) or {}).keys():
         out.append((code, flags.get(code, code.upper())))

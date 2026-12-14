@@ -8,7 +8,7 @@
   <button data-mp="{{ mp }}" class="mp-btn {% if mp == 'all' %}active{% endif %}" onclick="location.href='?mp=all'">All</button>
   {% for m in allowed_marketplaces %}
   <button data-mp="{{ mp }}" class="mp-btn {% if mp == m %}active{% endif %}" onclick="location.href='?mp={{ m }}'">
-    {% if m == 'usa' %}🇺🇸{% elif m == 'ca' %}🇨🇦{% elif m == 'uk' %}🇬🇧{% elif m == 'de' %}🇩🇪{% elif m == 'ae' %}🇦🇪{% elif m == 'sa' %}🇸🇦{% endif %}
+    {% if m == 'usa' %}🇺🇸{% elif m == 'ca' %}🇨🇦{% elif m == 'uk' %}🇬🇧{% elif m == 'de' %}🇩🇪{% elif m == 'fr' %}🇫🇷{% elif m == 'it' %}🇮🇹{% elif m == 'es' %}🇪🇸{% elif m == 'nl' %}🇳🇱{% elif m == 'ae' %}🇦🇪{% elif m == 'sa' %}🇸🇦{% endif %}
     {{ m|upper }}
   </button>
   {% endfor %}

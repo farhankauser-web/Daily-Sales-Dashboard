@@ -38,6 +38,10 @@ def marketplace_choices():
         ('ca',  'Canada',        '🇨🇦'),
         ('uk',  'United Kingdom','🇬🇧'),
         ('de',  'Germany',       '🇩🇪'),
+        ('fr',  'France',        '🇫🇷'),
+        ('it',  'Italy',         '🇮🇹'),
+        ('es',  'Spain',         '🇪🇸'),
+        ('nl',  'Netherlands',   '🇳🇱'),
         ('ae',  'UAE',           '🇦🇪'),
         ('sa',  'Saudi Arabia',  '🇸🇦'),
     ]

@@ -970,6 +970,8 @@ def _process_cogs_csv(f, overwrite=False, user=None):
             'ca': 'ca', 'canada': 'ca',
             'uk': 'uk', 'gb': 'uk', 'united kingdom': 'uk',
             'de': 'de', 'germany': 'de',
+            'fr': 'fr', 'france': 'fr', 'it': 'it', 'italy': 'it',
+            'es': 'es', 'spain': 'es', 'nl': 'nl', 'netherlands': 'nl',
             'ae': 'ae', 'uae': 'ae', 'united arab emirates': 'ae',
             'sa': 'sa', 'ksa': 'sa', 'saudi arabia': 'sa',
         }
@@ -1185,6 +1187,8 @@ def _process_fba_rates_file(f, overwrite=True, user=None):
         'ca': 'ca', 'canada': 'ca',
         'uk': 'uk', 'gb': 'uk', 'united kingdom': 'uk',
         'de': 'de', 'germany': 'de',
+            'fr': 'fr', 'france': 'fr', 'it': 'it', 'italy': 'it',
+            'es': 'es', 'spain': 'es', 'nl': 'nl', 'netherlands': 'nl',
         'ae': 'ae', 'uae': 'ae',
         'sa': 'sa', 'ksa': 'sa',
     }
@@ -1471,6 +1475,8 @@ def targets(request):
                 'ca':'ca','canada':'ca',
                 'uk':'uk','gb':'uk','united kingdom':'uk',
                 'de':'de','germany':'de',
+                'fr':'fr','france':'fr','it':'it','italy':'it',
+                'es':'es','spain':'es','nl':'nl','netherlands':'nl',
                 'ae':'ae','uae':'ae','united arab emirates':'ae',
                 'sa':'sa','ksa':'sa','saudi arabia':'sa',
             }
@@ -1621,6 +1627,10 @@ def targets(request):
         ('ca',  'Canada',        '🇨🇦'),
         ('uk',  'United Kingdom','🇬🇧'),
         ('de',  'Germany',       '🇩🇪'),
+        ('fr',  'France',        '🇫🇷'),
+        ('it',  'Italy',         '🇮🇹'),
+        ('es',  'Spain',         '🇪🇸'),
+        ('nl',  'Netherlands',   '🇳🇱'),
         ('ae',  'UAE',           '🇦🇪'),
         ('sa',  'Saudi Arabia',  '🇸🇦'),
     ]
@@ -2018,6 +2028,7 @@ def fba_drift_export_xlsx(request):
               'ok': 'In line', 'no_upload': 'No uploaded fee',
               'no_actuals': 'No settlement data in window'}
     _MP_NAME = {'usa': 'USA', 'ca': 'Canada', 'uk': 'UK', 'de': 'Germany',
+                'fr': 'France', 'it': 'Italy', 'es': 'Spain', 'nl': 'Netherlands',
                 'ae': 'UAE', 'sa': 'KSA'}
     headers = ['SKU', 'ASIN', 'Product', 'Brand', 'Family',
                'Uploaded fee', f'Actual avg ({window_days}d)', 'Actual latest',

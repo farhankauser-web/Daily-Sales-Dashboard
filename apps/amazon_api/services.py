@@ -1610,7 +1610,8 @@ class AdsAPIClient:
     }
     _MARKETPLACE_REGION = {'usa': 'na', 'ca': 'na', 'mx': 'na', 'br': 'na',
                            'uk': 'eu', 'de': 'eu', 'fr': 'eu', 'it': 'eu',
-                           'es': 'eu', 'ae': 'eu', 'sa': 'eu', 'jp': 'fe'}
+                           'es': 'eu', 'nl': 'eu', 'ae': 'eu', 'sa': 'eu',
+                           'jp': 'fe'}
 
     def __init__(self, config):
         self.config     = config
@@ -2235,6 +2236,10 @@ _ADS_ENDPOINT_BY_MP = {
     'ca':  'https://advertising-api.amazon.com',
     'uk':  'https://advertising-api-eu.amazon.com',
     'de':  'https://advertising-api-eu.amazon.com',
+    'fr':  'https://advertising-api-eu.amazon.com',
+    'it':  'https://advertising-api-eu.amazon.com',
+    'es':  'https://advertising-api-eu.amazon.com',
+    'nl':  'https://advertising-api-eu.amazon.com',
     'ae':  'https://advertising-api-eu.amazon.com',
     'sa':  'https://advertising-api-eu.amazon.com',
 }
@@ -2245,6 +2250,10 @@ _SELLER_CENTRAL_BY_MP = {
     'ca':  'sellercentral.amazon.ca',
     'uk':  'sellercentral.amazon.co.uk',
     'de':  'sellercentral.amazon.de',
+    'fr':  'sellercentral.amazon.fr',
+    'it':  'sellercentral.amazon.it',
+    'es':  'sellercentral.amazon.es',
+    'nl':  'sellercentral.amazon.nl',
     'ae':  'sellercentral.amazon.ae',
     'sa':  'sellercentral.amazon.sa',
 }

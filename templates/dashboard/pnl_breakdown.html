@@ -18,7 +18,7 @@
     {% if mp == 'usa' %}🇺🇸 USA brands
     {% elif mp == 'ca' %}🇨🇦 CA brands
     {% elif mp == 'uk' %}🇬🇧 UK brands
-    {% elif mp == 'de' %}🇩🇪 DE brands
+    {% elif mp == 'de' %}🇩🇪 DE brands{% elif mp == 'fr' %}🇫🇷 FR brands{% elif mp == 'it' %}🇮🇹 IT brands{% elif mp == 'es' %}🇪🇸 ES brands{% elif mp == 'nl' %}🇳🇱 NL brands
     {% elif mp == 'ae' %}🇦🇪 UAE brands
     {% elif mp == 'sa' %}🇸🇦 KSA brands
     {% else %}{{ mp|upper }}{% endif %}
@@ -132,7 +132,7 @@ function fmtPct(v) { return v == null ? '—' : v.toFixed(1) + '%'; }
 function fmtInt(v) { return v == null ? '—' : Number(v).toLocaleString(); }
 
 function mpLabel(mp) {
-  return ({usa:'🇺🇸 USA', ca:'🇨🇦 CA', uk:'🇬🇧 UK', de:'🇩🇪 DE',
+  return ({usa:'🇺🇸 USA', ca:'🇨🇦 CA', uk:'🇬🇧 UK', de:'🇩🇪 DE', fr:'🇫🇷 FR', it:'🇮🇹 IT', es:'🇪🇸 ES', nl:'🇳🇱 NL',
            ae:'🇦🇪 UAE', sa:'🇸🇦 KSA'})[mp] || mp.toUpperCase();
 }
 

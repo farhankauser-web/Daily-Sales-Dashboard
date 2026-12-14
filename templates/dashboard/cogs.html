@@ -350,7 +350,7 @@
             {% if mp == 'usa' %}🇺🇸 USA
             {% elif mp == 'ca' %}🇨🇦 CA
             {% elif mp == 'uk' %}🇬🇧 UK
-            {% elif mp == 'de' %}🇩🇪 DE
+            {% elif mp == 'de' %}🇩🇪 DE{% elif mp == 'fr' %}🇫🇷 FR{% elif mp == 'it' %}🇮🇹 IT{% elif mp == 'es' %}🇪🇸 ES{% elif mp == 'nl' %}🇳🇱 NL
             {% elif mp == 'ae' %}🇦🇪 UAE
             {% elif mp == 'sa' %}🇸🇦 KSA
             {% else %}{{ mp|upper }}{% endif %}
@@ -456,7 +456,7 @@ function ceAccept(){ document.getElementById('ceModal').style.display='none';
 document.addEventListener('keydown', e=>{
   if(e.key==='Escape' && document.getElementById('ceModal').style.display==='flex') ceDismiss(); });
 
-const CE_MP = {usa:'🇺🇸 USA', ca:'🇨🇦 CA', uk:'🇬🇧 UK', de:'🇩🇪 DE', ae:'🇦🇪 UAE', sa:'🇸🇦 KSA'};
+const CE_MP = {usa:'🇺🇸 USA', ca:'🇨🇦 CA', uk:'🇬🇧 UK', de:'🇩🇪 DE', fr:'🇫🇷 FR', it:'🇮🇹 IT', es:'🇪🇸 ES', nl:'🇳🇱 NL', ae:'🇦🇪 UAE', sa:'🇸🇦 KSA'};
 
 function ceRender(){
   if(!ceData) return;
