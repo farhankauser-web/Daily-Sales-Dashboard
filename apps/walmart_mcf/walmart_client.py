@@ -163,13 +163,25 @@ class WalmartClient:
     def acknowledge(self, purchase_order_id: str) -> dict:
         return self._request('POST', f'/v3/orders/{purchase_order_id}/acknowledge')
 
-    def update_inventory(self, sku: str, quantity: int) -> dict:
-        """Set the Walmart listing's on-hand quantity for one SKU."""
-        return self._request('PUT', '/v3/inventory',
-                             params={'sku': sku},
+    def update_inventory(self, sku: str, quantity: int,
+                         ship_node: str | None = None) -> dict:
+        """Set the Walmart listing's on-hand quantity for one SKU (at one
+        ship node when given; Walmart's default node otherwise)."""
+        params = {'sku': sku}
+        if ship_node:
+            params['shipNode'] = ship_node
+        return self._request('PUT', '/v3/inventory', params=params,
                              json_body={'sku': sku,
                                         'quantity': {'unit': 'EACH',
                                                      'amount': int(quantity)}})
+
+    def get_inventory(self, sku: str, ship_node: str | None = None) -> int:
+        """The quantity Walmart currently holds for one SKU."""
+        params = {'sku': sku}
+        if ship_node:
+            params['shipNode'] = ship_node
+        body = self._request('GET', '/v3/inventory', params=params)
+        return int((body.get('quantity') or {}).get('amount') or 0)
 
     def update_shipping(self, purchase_order_id: str,
                         order_lines: list[dict]) -> dict:

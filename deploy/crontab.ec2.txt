@@ -92,8 +92,12 @@ MAILTO=""
 # Backfill tracking for any manually-created MCF orders (transition safety net)
 45 6 * * * cd $APP && $PYTHON $MANAGE walmart_backfill_tracking >> $LOG/walmart_mcf.log 2>&1
 
-# Sync inventory from Amazon to Walmart (every 12 hours: 06:30 UTC + 18:30 UTC)
-30 6,18 * * * cd $APP && $PYTHON $MANAGE walmart_sync_inventory >> $LOG/walmart_mcf.log 2>&1
+# Sync inventory from Amazon to Walmart every 2 hours. Only SKUs whose
+# Walmart quantity differs are pushed, and every push is read back, so a
+# Walmart-side reset is repaired within 2 h and alerted.
+30 */2 * * * cd $APP && $PYTHON $MANAGE walmart_sync_inventory >> $LOG/walmart_mcf.log 2>&1
+# Daily report run: FBA stock that cannot ship blank-box + ambiguous duplicates
+50 6 * * * cd $APP && $PYTHON $MANAGE walmart_sync_inventory --report-gaps >> $LOG/walmart_mcf.log 2>&1
 
 */30 * * * * cd $APP && for R in uk ae sa; do $PYTHON $MANAGE sync_today_ppc --marketplace $R; done >> $LOG/ppc_today.log 2>&1
 0  2 * * *   cd $APP && $PYTHON $MANAGE backfill_ppc --marketplace uk --days 7 >> $LOG/ppc_daily.log 2>&1

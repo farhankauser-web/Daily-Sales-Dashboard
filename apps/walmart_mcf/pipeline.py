@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
+import time
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone as tz
 
 from django.conf import settings
@@ -1155,40 +1158,217 @@ def backfill_manual_tracking(days_back: int = 30, dry_run: bool = False) -> dict
 
 # ── Daily inventory sync: Amazon (blank-box sellable) → Walmart ──────────────
 
-def sync_inventory(buffer_pct: int = 0, dry_run: bool = False) -> dict:
+def sync_inventory(buffer_pct: int = 0, dry_run: bool = False,
+                   report_gaps: bool = False, verify_delay: float = 5.0) -> dict:
     """
     Push Amazon MCF-fulfillable stock to Walmart for every enabled SKU
     mapping. Quantity = BLANK_BOX-eligible sellable units (that is what a
     Walmart order can actually ship as), optionally reduced by buffer_pct%.
+
+    Safe to run as often as every couple of hours. Each run:
+      1. reads Amazon once per Amazon SKU. A SKU whose Amazon read FAILS is
+         skipped; we never push 0 because we could not see the stock;
+      2. gives the stock of an Amazon SKU to ONE Walmart listing; any other
+         listing mapped to the same Amazon SKU gets 0 (no double-selling);
+      3. reads Walmart first and only pushes SKUs whose quantity differs;
+      4. reads Walmart back after pushing and alerts on any mismatch;
+      5. alerts when Walmart shows 0 on several SKUs that Amazon has stock
+         for: Walmart's stock was reset by something other than this job.
     """
     client = _mcf_client()
     wc = WalmartClient()
-    res = {'updated': 0, 'total_units': 0, 'errors': 0, 'dry_run': dry_run,
-           'items': []}
-    for m in SkuMapping.objects.filter(enabled=True):
-        try:
-            inv = client.get_mcf_feature_sku('BLANK_BOX', m.amazon_sku)
-            qty = 0 if inv.get('isEligible') is False \
-                else int(inv.get('skuCount') or 0)
-        except Exception as exc:
-            qty = 0
-            log_error(exc, endpoint='inventory_amazon')
+    node = getattr(settings, 'WALMART_SHIP_NODE', '') or None
+    mappings = list(SkuMapping.objects.filter(enabled=True)
+                    .order_by('walmart_sku'))
+    primary, ambiguous = _primary_listing(mappings)
+
+    res = {'updated': 0, 'unchanged': 0, 'total_units': 0, 'errors': 0,
+           'dry_run': dry_run, 'skipped_amazon_error': [],
+           'duplicates_zeroed': [], 'ambiguous_duplicates': ambiguous,
+           'walmart_was_zero': [], 'verify_failed': [], 'blank_box_gaps': [],
+           'daily_report': report_gaps, 'items': []}
+    amazon_qty: dict[str, int | None] = {}
+    pushed: dict[str, int] = {}
+
+    for m in mappings:
+        a = m.amazon_sku
+        if a not in amazon_qty:
+            try:
+                amazon_qty[a] = _blank_box_qty(client, a)
+            except Exception as exc:
+                amazon_qty[a] = None
+                log_error(exc, endpoint='inventory_amazon')
+                logger.exception('Amazon blank-box read failed for %s', a)
+        qty = amazon_qty[a]
+        item = {'walmart_sku': m.walmart_sku, 'amazon_sku': a}
+        res['items'].append(item)
+        if qty is None:
+            # Unknown is not zero: leave Walmart exactly as it is.
+            item['action'] = 'skipped_amazon_error'
+            res['skipped_amazon_error'].append(m.walmart_sku)
+            continue
         qty = max(int(qty * (100 - buffer_pct) / 100), 0)
-        res['items'].append({'walmart_sku': m.walmart_sku, 'qty': qty})
+        if primary[a] != m.walmart_sku:
+            if qty:
+                res['duplicates_zeroed'].append(
+                    {'walmart_sku': m.walmart_sku, 'primary': primary[a],
+                     'amazon_sku': a, 'units': qty})
+            qty = 0
+        item['qty'] = qty
         res['total_units'] += qty
+
+        try:
+            before = wc.get_inventory(m.walmart_sku, ship_node=node)
+        except Exception as exc:
+            before = None                       # unknown → push anyway
+            log_error(exc, endpoint='inventory_walmart_read')
+        item['walmart_before'] = before
+        if before == 0 and qty > 0:
+            res['walmart_was_zero'].append(m.walmart_sku)
+        if before == qty:
+            item['action'] = 'unchanged'
+            res['unchanged'] += 1
+            continue
         if dry_run:
+            item['action'] = 'would_push'
             continue
         try:
-            wc.update_inventory(m.walmart_sku, qty)
+            wc.update_inventory(m.walmart_sku, qty, ship_node=node)
+            item['action'] = 'pushed'
             res['updated'] += 1
+            pushed[m.walmart_sku] = qty
         except Exception as exc:
+            item['action'] = 'push_failed'
             res['errors'] += 1
             log_error(exc, endpoint='inventory_walmart')
             logger.exception('inventory push failed for %s', m.walmart_sku)
-    if res['errors']:
-        notify_admin(f'Walmart inventory sync: {res["errors"]} error(s)',
-                     'See Error Logs in admin for details.')
+
+    # ── read-back: did Walmart actually keep what we sent? ──
+    if pushed:
+        time.sleep(verify_delay)
+        for sku, qty in pushed.items():
+            try:
+                now = wc.get_inventory(sku, ship_node=node)
+            except Exception as exc:
+                now = None
+                log_error(exc, endpoint='inventory_walmart_verify')
+            if now != qty:
+                res['verify_failed'].append(
+                    {'walmart_sku': sku, 'pushed': qty, 'walmart_now': now})
+
+    if report_gaps:
+        res['blank_box_gaps'] = _blank_box_gaps(client, amazon_qty)
+
+    _inventory_alerts(res)
     return res
+
+
+_NEW_LISTING = re.compile(r'[-_ ]new$', re.IGNORECASE)
+# Several SKUs showing 0 on Walmart while Amazon has stock, in one run, is a
+# reset, not ordinary restocking.
+WALMART_RESET_THRESHOLD = 3
+
+
+def _primary_listing(mappings) -> tuple[dict[str, str], list[dict]]:
+    """amazon_sku → the single Walmart SKU that carries its stock.
+
+    Two Walmart listings mapped to one Amazon SKU would each advertise the
+    full quantity and oversell. The listing whose SKU ends in "New" wins
+    (the old listing is being replaced). With no single "New" listing the
+    choice is ambiguous: the last SKU alphabetically wins and it is reported.
+    """
+    groups: dict[str, list[str]] = defaultdict(list)
+    for m in mappings:
+        groups[m.amazon_sku].append(m.walmart_sku)
+    primary, ambiguous = {}, []
+    for amazon_sku, skus in groups.items():
+        if len(skus) == 1:
+            primary[amazon_sku] = skus[0]
+            continue
+        new = [s for s in skus if _NEW_LISTING.search(s.strip())]
+        if len(new) == 1:
+            primary[amazon_sku] = new[0]
+        else:
+            primary[amazon_sku] = sorted(new or skus)[-1]
+            ambiguous.append({'amazon_sku': amazon_sku, 'walmart_skus': skus,
+                              'chosen': primary[amazon_sku]})
+    return primary, ambiguous
+
+
+def _blank_box_qty(client, amazon_sku: str, tries: int = 4,
+                   pause: float = 2.0) -> int:
+    """BLANK_BOX-eligible sellable units. Raises when Amazon cannot be read,
+    so the caller can tell "zero" from "unknown"."""
+    import requests
+    for attempt in range(tries):
+        try:
+            inv = client.get_mcf_feature_sku('BLANK_BOX', amazon_sku)
+        except requests.HTTPError as exc:
+            code = getattr(exc.response, 'status_code', None)
+            if code == 404:                    # SKU not feature-eligible
+                return 0
+            if code in (429, 500, 502, 503, 504) and attempt < tries - 1:
+                time.sleep(pause * (attempt + 1))
+                continue
+            raise
+        if inv.get('isEligible') is False:
+            return 0
+        return int(inv.get('skuCount') or 0)
+    raise RuntimeError(f'blank-box read exhausted for {amazon_sku}')
+
+
+def _blank_box_gaps(client, amazon_qty: dict) -> list[dict]:
+    """Amazon SKUs with sellable FBA stock that cannot ship blank-box, so
+    Walmart sees 0 for them. Fixing these is a Seller Central task."""
+    try:
+        fba = {x.get('sellerSku'): x
+               for x in client.get_fba_inventory_summaries_all()}
+    except Exception as exc:
+        log_error(exc, endpoint='inventory_fba_summaries')
+        return []
+    gaps = []
+    for sku, bb in sorted(amazon_qty.items()):
+        ful = ((fba.get(sku) or {}).get('inventoryDetails') or {}) \
+            .get('fulfillableQuantity') or 0
+        if bb is not None and ful > bb:
+            gaps.append({'amazon_sku': sku, 'fba_fulfillable': ful,
+                         'blank_box': bb})
+    return gaps
+
+
+def _inventory_alerts(res: dict) -> None:
+    lines = []
+    if len(res['walmart_was_zero']) >= WALMART_RESET_THRESHOLD:
+        lines.append(
+            f'Walmart showed 0 on {len(res["walmart_was_zero"])} SKU(s) that '
+            f'Amazon has stock for. Something other than this job reset '
+            f'Walmart inventory since the last run. Re-pushed now. SKUs: '
+            f'{", ".join(res["walmart_was_zero"][:30])}')
+    if res['verify_failed']:
+        lines.append('Walmart did not keep the pushed quantity:\n' + '\n'.join(
+            f'  {v["walmart_sku"]}: pushed {v["pushed"]}, Walmart shows '
+            f'{v["walmart_now"]}' for v in res['verify_failed'][:30]))
+    if res['skipped_amazon_error']:
+        lines.append(
+            f'Amazon could not be read for {len(res["skipped_amazon_error"])} '
+            f'SKU(s); their Walmart stock was left unchanged: '
+            f'{", ".join(res["skipped_amazon_error"][:30])}')
+    if res['errors']:
+        lines.append(f'{res["errors"]} Walmart push(es) failed.')
+    if res['ambiguous_duplicates'] and res.get('daily_report'):
+        lines.append('Amazon SKUs mapped to several Walmart listings with no '
+                     'single "-New" listing (stock given to the chosen one):\n'
+                     + '\n'.join(f'  {d["amazon_sku"]}: {d["walmart_skus"]} '
+                                 f'→ {d["chosen"]}'
+                                 for d in res['ambiguous_duplicates']))
+    if res['blank_box_gaps']:
+        lines.append('FBA stock that cannot ship blank-box (Walmart sees less):\n'
+                     + '\n'.join(f'  {g["amazon_sku"]}: FBA {g["fba_fulfillable"]}'
+                                 f', blank-box {g["blank_box"]}'
+                                 for g in res['blank_box_gaps']))
+    if lines:
+        notify_admin('Walmart inventory sync needs attention',
+                     '\n\n'.join(lines) + '\n\nSee Error Logs in admin.')
 
 
 # ── Nightly reconciliation ───────────────────────────────────────────────────

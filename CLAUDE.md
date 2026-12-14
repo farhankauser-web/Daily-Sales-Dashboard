@@ -65,6 +65,13 @@ Grep it; do not read it whole. `docs/` says which function to grep for.
   complete and silently dropped the second tracking number
   (PO 129123364460162). A failed Walmart lookup returns `None` and must never
   be read as "fully shipped".
+- **Inventory sync: unknown stock is never pushed as 0.** If Amazon's
+  blank-box read fails, `sync_inventory()` skips that SKU and leaves Walmart
+  as it is. One Amazon SKU feeds ONE Walmart listing (the "-New" one when an
+  old and a new listing share it); the others get 0, or both would oversell.
+  Every push is read back from Walmart; Walmart showing 0 on several SKUs
+  Amazon has stock for means something reset Walmart (seen 13–14 Dec 2026),
+  and is alerted. Ship node comes from `WALMART_SHIP_NODE` (prod 10001080707).
 
 ## Commands
 

@@ -216,6 +216,9 @@ WALMART_MCF_FEATURES  = {
     'BLOCK_AMZL': os.environ.get('WALMART_MCF_BLOCK_AMZL', 'Required'),
 }
 WALMART_MCF_MARKETPLACE   = os.environ.get('WALMART_MCF_MARKETPLACE', 'usa')
+# Walmart ship node our seller-fulfilled (MCF) stock lives at. Blank = the
+# account's default node. Production: 10001080707.
+WALMART_SHIP_NODE         = os.environ.get('WALMART_SHIP_NODE', '').strip()
 WALMART_MCF_ALERT_EMAILS  = [e for e in os.environ.get(
     'WALMART_MCF_ALERT_EMAILS', '').split(',') if e.strip()]
 
