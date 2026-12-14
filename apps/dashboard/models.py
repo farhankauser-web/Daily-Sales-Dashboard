@@ -1791,6 +1791,8 @@ class SettlementReport(models.Model):
         ('pending', 'Pending'),
         ('ok',      'Ok'),
         ('failed',  'Failed'),
+        # belongs to another marketplace (see apps/amazon_api/settlements.py)
+        ('foreign', 'Other marketplace'),
     ]
 
     marketplace      = models.CharField(max_length=8, db_index=True)

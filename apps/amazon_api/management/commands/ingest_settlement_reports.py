@@ -58,6 +58,7 @@ class Command(BaseCommand):
         from django.conf import settings
         from apps.amazon_api.models import AmazonAPIConfig
         from apps.amazon_api.services import SPAPIClient
+        from apps.amazon_api.settlements import settlement_owner
         from apps.dashboard.models import (
             SettlementReport, SkuFeeActual, SettlementLineActual,
         )
@@ -81,6 +82,7 @@ class Command(BaseCommand):
         total_new = 0
         total_skipped = 0
         total_failed = 0
+        total_foreign = 0
         # (marketplace, month) pairs seen in this run — rebuilt from V2 at the
         # end, since this command no longer writes P&L lines itself.
         touched_months: set = set()
@@ -114,7 +116,7 @@ class Command(BaseCommand):
                 existing = SettlementReport.objects.filter(
                     marketplace=mp, report_id=report_id,
                 ).first()
-                if existing and existing.status == 'ok' \
+                if existing and existing.status in ('ok', 'foreign') \
                         and report_id != force_report_id:
                     total_skipped += 1
                     continue
@@ -144,6 +146,26 @@ class Command(BaseCommand):
                     self.stdout.write(self.style.ERROR(
                         f'  ✗ {report_id}: download/parse failed — {exc}'))
                     total_failed += 1
+                    continue
+
+                # A settlement belongs to the marketplace named on its rows,
+                # not to whichever connection listed it: listing "for DE"
+                # returns FR/NL/ES/IT settlements too, "for USA" returns
+                # Canada's. Record it as foreign and count nothing.
+                owner = settlement_owner(rows)
+                if owner and owner != mp:
+                    audit.status = 'foreign'
+                    audit.rows_processed = len(rows)
+                    audit.fee_rows = 0
+                    audit.error_message = (
+                        f'Settlement for {owner.upper()}; not counted under '
+                        f'{mp.upper()}.')
+                    audit.save(update_fields=['status', 'rows_processed',
+                                              'fee_rows', 'error_message',
+                                              'synced_at'])
+                    self.stdout.write(f'  ↷ {report_id}: {owner.upper()} '
+                                      f'settlement, skipped')
+                    total_foreign += 1
                     continue
 
                 # Optionally dump the raw flat file for parser-mapping work
@@ -243,7 +265,7 @@ class Command(BaseCommand):
         self.stdout.write('')
         self.stdout.write(self.style.SUCCESS(
             f'DONE: new={total_new}  skipped={total_skipped}  '
-            f'failed={total_failed}'))
+            f'foreign={total_foreign}  failed={total_failed}'))
 
         # ── rebuild the P&L lines for every month this run touched ──────────
         # SettlementLineActual has one writer: rebuild_settlement_month. It

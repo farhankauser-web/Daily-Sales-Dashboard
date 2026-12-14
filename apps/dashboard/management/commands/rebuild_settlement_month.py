@@ -52,6 +52,8 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+
+from apps.amazon_api.settlements import SETTLEMENT_MARKETPLACES
 from django.db import transaction
 
 # ── ownership ───────────────────────────────────────────────────────────────
@@ -322,6 +324,12 @@ class Command(BaseCommand):
                     continue
 
                 mkt = (r.get('marketplace-name') or '').strip().lower()
+                # A row naming ANOTHER Amazon marketplace is never ours (the
+                # report-level 'foreign' status already excludes whole
+                # settlements; this guards a mixed or misfiled one).
+                owner = SETTLEMENT_MARKETPLACES.get(mkt)
+                if owner and owner != marketplace:
+                    continue
                 if not include_mcf and mkt in NON_AMAZON_CHANNELS:
                     skipped_mcf += 1
                     continue
