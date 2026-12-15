@@ -17,6 +17,10 @@
     {% else %}{{ mp|upper }}{% endif %}
   </button>
   {% endfor %}
+  {% if show_global %}
+  <button class="mp-btn" data-mp="global" onclick="setMP('global', this)"
+          title="All your countries added up, money converted to USD">🌐 Global</button>
+  {% endif %}
 </div>
 <div class="date-bar">
   <button class="date-btn active" data-range="today"     onclick="setDate('today',this)">Today</button>
@@ -107,6 +111,7 @@
 {% endblock %}
 
 {% block content %}
+<div id="countryView">
 
 <!-- STATUS BAR -->
 <div class="status-bar">
@@ -335,6 +340,10 @@
 </div>
 {% endif %}
 
+</div>{# /countryView #}
+
+{% if show_global %}{% include "dashboard/_global_panel.html" %}{% endif %}
+
 <div id="customRangeModal" style="display:none;position:fixed;inset:0;background:rgba(15,17,17,.45);z-index:9999;align-items:center;justify-content:center">
   <div style="width:min(640px,92vw);background:var(--bg2);border-radius:10px;border:1px solid var(--border);box-shadow:0 12px 26px rgba(0,0,0,.18);padding:18px 18px 14px">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
@@ -472,6 +481,10 @@ function loadProductsBackground(){
 }
 
 async function loadData(){
+  if(currentMP === 'global'){
+    return window.GlobalView && GlobalView.load({
+      range: currentRange, start: customStartDate, end: customEndDate });
+  }
   try{
     let url = `/api-config/data/?marketplace=${currentMP}&range=${currentRange}`;
     if(currentRange === 'custom' && customStartDate && customEndDate){
@@ -948,6 +961,10 @@ function setMP(mp, btn){
   clearAdsReportCache();
   document.querySelectorAll('.mp-btn').forEach(b=>b.classList.remove('active'));
   btn.classList.add('active');
+  const isGlobal = (mp === 'global');
+  const cv = document.getElementById('countryView'), gv = document.getElementById('globalView');
+  if(cv) cv.style.display = isGlobal ? 'none' : '';
+  if(gv) gv.style.display = isGlobal ? '' : 'none';
   startMarketplaceClock();
   loadData();
 }
@@ -1014,6 +1031,7 @@ function doRefresh(){
   });
 }
 function exportData(){
+  if(currentMP === 'global'){ GlobalView.exportCsv(); return; }
   if(typeof XLSX === 'undefined'){
     ixAlert('Spreadsheet library not loaded yet — please retry in a moment.');
     return;

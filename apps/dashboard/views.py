@@ -236,6 +236,7 @@ def index(request):
         'configs': {c['marketplace']: c for c in configs},
         'vat_rates_json': _json.dumps(vat_rates),
         'allowed_marketplaces': allowed,
+        'show_global':     _show_global(allowed),
         'show_financials': request.user.has_perm_flag('can_view_financials'),
         'show_ppc':        request.user.has_perm_flag('can_view_ppc'),
         'show_inventory':  request.user.has_perm_flag('can_view_inventory'),
@@ -256,6 +257,9 @@ def historical(request):
     marketplace   = request.GET.get('mp', 'usa')
     period        = request.GET.get('period', '30d')
     backfill_days = request.GET.get('backfill_days')
+
+    if marketplace == 'global':
+        return _historical_global(request, period)
 
     if not request.user.can_access_marketplace(marketplace):
         marketplace = _allowed_marketplaces(request.user)[0]
@@ -523,10 +527,94 @@ def historical(request):
         'today':       today,
         'target':      target,
         'allowed_marketplaces': _allowed_marketplaces(request.user),
+        'show_global':     _show_global(_allowed_marketplaces(request.user)),
         'show_financials': request.user.has_perm_flag('can_view_financials'),
         'show_ppc':        request.user.has_perm_flag('can_view_ppc'),
     }
     return render(request, 'dashboard/historical.html', ctx)
+
+
+# ── Global (all countries in USD) ────────────────────────────────────────────
+def _show_global(allowed) -> bool:
+    """The Global tab only makes sense with two or more countries to add up."""
+    from .global_view import global_marketplaces
+    return len(global_marketplaces(allowed)) >= 2
+
+
+def _historical_global(request, period):
+    allowed = _allowed_marketplaces(request.user)
+    if not _show_global(allowed):
+        return redirect(f"{request.path}?mp={allowed[0]}&period={period}")
+    if period not in ('7d', '30d', '90d', 'ytd'):
+        period = '30d'
+    return render(request, 'dashboard/historical_global.html', {
+        'marketplace': 'global',
+        'period': period,
+        'allowed_marketplaces': allowed,
+        'show_global': True,
+        'show_financials': request.user.has_perm_flag('can_view_financials'),
+        'show_ppc': request.user.has_perm_flag('can_view_ppc'),
+    })
+
+
+def _global_args(request):
+    """Validated arguments shared by the Global endpoints, or a JsonResponse
+    error. ?range=today|yesterday|mtd|7d|30d|custom (&start=&end=), or
+    ?view=historical&range=7d|30d|90d|ytd."""
+    from .global_view import DASHBOARD_RANGES, HISTORICAL_RANGES
+
+    historical = request.GET.get('view') == 'historical'
+    if historical and not (request.user.is_superuser
+                           or request.user.has_perm_flag('can_view_historical')):
+        return JsonResponse({'error': 'Access denied'}, status=403)
+    rng = request.GET.get('range', '30d' if historical else 'today')
+    if rng not in (HISTORICAL_RANGES if historical else DASHBOARD_RANGES):
+        return JsonResponse({'error': f'Unknown range {rng!r}'}, status=400)
+    start = end = None
+    if rng == 'custom':
+        try:
+            start = date.fromisoformat(request.GET.get('start', ''))
+            end = date.fromisoformat(request.GET.get('end', ''))
+        except ValueError:
+            return JsonResponse({'error': 'custom range needs start and end (YYYY-MM-DD)'},
+                                status=400)
+        if start > end or (end - start).days > 366:
+            return JsonResponse({'error': 'custom range must be 1–367 days, start ≤ end'},
+                                status=400)
+    return {
+        'allowed': _allowed_marketplaces(request.user), 'rng': rng,
+        'historical': historical, 'start': start, 'end': end,
+        'show_financials': request.user.is_superuser
+                           or request.user.has_perm_flag('can_view_financials'),
+    }
+
+
+@login_required
+@permission_required('can_view_dashboard')
+def api_global(request):
+    """JSON for the Global panel. Only the marketplaces this user may see are
+    added up."""
+    from .global_view import build_global
+    a = _global_args(request)
+    if isinstance(a, JsonResponse):
+        return a
+    return JsonResponse(build_global(
+        a['allowed'], a['rng'], historical=a['historical'], start=a['start'],
+        end=a['end'], show_financials=a['show_financials']))
+
+
+@login_required
+@permission_required('can_view_dashboard')
+def api_global_products(request):
+    """JSON for the Global panel's product-line section (loaded after the
+    headline figures, as it reads per-SKU rows)."""
+    from .global_products import build_global_products
+    a = _global_args(request)
+    if isinstance(a, JsonResponse):
+        return a
+    return JsonResponse(build_global_products(
+        a['allowed'], a['rng'], historical=a['historical'], start=a['start'],
+        end=a['end'], show_financials=a['show_financials']))
 
 
 # ── AJAX: Product-line cumulative analysis ────────────────────────────────────

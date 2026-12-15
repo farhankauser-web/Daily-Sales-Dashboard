@@ -1,0 +1,46 @@
+{% extends "base/base.html" %}
+{% block title %}Historical View — Global{% endblock %}
+{% block nav_history %}active{% endblock %}
+{% block page_title %}Historical View{% endblock %}
+
+{% block topbar_controls %}
+<!-- Marketplace tabs -->
+<div class="mp-selector">
+  {% for mp in allowed_marketplaces %}
+  <button data-mp="{{ mp }}" class="mp-btn"
+          onclick="location.href='?mp={{ mp }}&period={{ period }}'">
+    {% if mp == 'usa' %}🇺🇸 USA
+    {% elif mp == 'ca'  %}🇨🇦 CA
+    {% elif mp == 'uk'  %}🇬🇧 UK
+    {% elif mp == 'de'  %}🇩🇪 DE{% elif mp == 'fr' %}🇫🇷 FR{% elif mp == 'it' %}🇮🇹 IT{% elif mp == 'es' %}🇪🇸 ES{% elif mp == 'nl' %}🇳🇱 NL
+    {% elif mp == 'ae'  %}🇦🇪 UAE
+    {% elif mp == 'sa'  %}🇸🇦 KSA
+    {% else %}{{ mp|upper }}{% endif %}
+  </button>
+  {% endfor %}
+  {% if show_global %}
+  <button data-mp="global" class="mp-btn active" onclick="location.href='?mp=global&period={{ period }}'"
+          title="All your countries added up, money converted to USD">🌐 Global</button>
+  {% endif %}
+</div>
+<!-- Period selector -->
+<div class="date-bar">
+  <a class="date-btn {% if period == '7d'  %}active{% endif %}" href="?mp={{ marketplace }}&period=7d">7 Days</a>
+  <a class="date-btn {% if period == '30d' %}active{% endif %}" href="?mp={{ marketplace }}&period=30d">30 Days</a>
+  <a class="date-btn {% if period == '90d' %}active{% endif %}" href="?mp={{ marketplace }}&period=90d">90 Days</a>
+  <a class="date-btn {% if period == 'ytd' %}active{% endif %}" href="?mp={{ marketplace }}&period=ytd">YTD</a>
+</div>
+{% endblock %}
+
+{% block content %}
+{% include "dashboard/_global_panel.html" %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('globalView').style.display = '';
+  GlobalView.load({range: '{{ period|escapejs }}', historical: true});
+});
+</script>
+{% endblock %}

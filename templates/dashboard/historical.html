@@ -18,6 +18,10 @@
     {% else %}{{ mp|upper }}{% endif %}
   </button>
   {% endfor %}
+  {% if show_global %}
+  <button data-mp="global" class="mp-btn" onclick="location.href='?mp=global&period={{ period }}'"
+          title="All your countries added up, money converted to USD">🌐 Global</button>
+  {% endif %}
 </div>
 <!-- Period selector -->
 <div class="date-bar">
