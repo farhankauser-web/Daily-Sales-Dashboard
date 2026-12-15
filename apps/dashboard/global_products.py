@@ -132,8 +132,9 @@ def build_global_products(allowed, rng='today', *, historical=False, start=None,
 
     # ── PPC: SP by advertised SKU/ASIN, scaled to the SP campaign total ────
     ppc_total = 0.0
-    ppc_attributed = 0.0
+    unattributed = 0.0
     for mp in mps:
+        mp_lines = defaultdict(float)     # this marketplace's PPC per line, USD
         s, e = windows[mp]
         flt = dict(marketplace=mp, date__gte=s, date__lte=e)
         sp_camp = {r['date']: float(r['t'] or 0) for r in
@@ -151,23 +152,30 @@ def build_global_products(allowed, rng='today', *, historical=False, start=None,
             k = cat.line(mp, sku, asin)
             if k is None:
                 continue
-            v = float(spend or 0) * scale * k_usd
-            lines[k]['ppc_usd'] += v
-            ppc_attributed += v
+            mp_lines[k] += float(spend or 0) * scale * k_usd
         for r in (PPCCampaignSnapshot.objects.filter(campaign_type__in=['sb', 'sd'], **flt)
                   .values('date', 'campaign_name').annotate(t=Sum('spend'))):
             k = prefix.get((r['campaign_name'] or '').split('-')[0].strip().upper())
             k_usd = usd(mp, r['date'])
             if k is None or k_usd is None:
                 continue
-            v = float(r['t'] or 0) * k_usd
-            lines[k]['ppc_usd'] += v
-            ppc_attributed += v
+            mp_lines[k] += float(r['t'] or 0) * k_usd
+        mp_total = 0.0
         for d, spend in (DailyMetric.objects.filter(**flt)
                          .values_list('date', 'ppc_spend')):
             k_usd = usd(mp, d)
             if k_usd is not None:
-                ppc_total += float(spend or 0) * k_usd
+                mp_total += float(spend or 0) * k_usd
+        # The ad reports and the day's PPC total come from different Amazon
+        # reports and can disagree slightly. The day total is what the KPI
+        # tiles show, so lines are scaled down if they add up to more, and
+        # any shortfall is "unattributed" — the table always reconciles.
+        attributed = sum(mp_lines.values())
+        fit = mp_total / attributed if attributed > mp_total > 0 else 1.0
+        for k, v in mp_lines.items():
+            lines[k]['ppc_usd'] += v * fit
+        ppc_total += mp_total
+        unattributed += max(0.0, mp_total - attributed)
 
     # ── Shape ───────────────────────────────────────────────────────────────
     tot_rev = sum(L['revenue_usd'] for L in lines.values())
@@ -227,7 +235,6 @@ def build_global_products(allowed, rng='today', *, historical=False, start=None,
         unmapped = finish(U, 'SKUs not in the catalog', '', '', 'unmapped')
         unmapped['sku_list'] = sorted(unmapped_skus)[:50]
 
-    unattributed = max(0.0, ppc_total - ppc_attributed)
     warnings = []
     if unmapped and unmapped['units']:
         warnings.append(f'{len(unmapped_skus)} SKU(s) are not in the catalog '

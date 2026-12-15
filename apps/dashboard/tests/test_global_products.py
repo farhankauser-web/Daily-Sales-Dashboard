@@ -77,6 +77,12 @@ class ProductLineTests(TestCase):
         self.assertAlmostEqual(bt['gm_usd'], bt['cm_usd'] - 60, places=2)
         self.assertAlmostEqual(bt['gm_per_unit_usd'], round((bt['cm_usd'] - 60) / 17, 2), places=2)
 
+    def test_lines_never_exceed_the_day_total(self):
+        DailyMetric.objects.filter(date=D1).update(ppc_spend=Decimal('30'))   # total 52 < 115 attributed
+        d = self.build()
+        self.assertAlmostEqual(sum(l['ppc_usd'] for l in d['lines']), 52.0, places=1)
+        self.assertEqual(d['ppc_unattributed_usd'], 0)
+
     def test_types_unmapped_and_financials(self):
         d = self.build(show_financials=False)
         self.assertEqual([t['product_type'] for t in d['types']], ['Bath Towel', 'Hand Towel'])
