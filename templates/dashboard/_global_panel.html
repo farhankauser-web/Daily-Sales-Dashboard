@@ -67,6 +67,19 @@
 .gv-tbl tr.pline-child{display:none}
 .gv-tbl tr.pline-child.open{display:table-row}
 .gv-tbl tr.pline-child td:first-child{padding-left:30px;color:var(--text2)}
+.gv-hm-wrap{overflow:auto}
+.gv-hm{border-collapse:separate;border-spacing:2px;width:100%;font-size:11.5px}
+.gv-hm th{font-size:11px;font-weight:600;color:var(--text2);padding:6px 8px;text-align:center;white-space:nowrap}
+.gv-hm th:first-child,.gv-hm td:first-child{text-align:left}
+.gv-hm td{padding:6px 8px;text-align:center;border-radius:4px;white-space:nowrap;font-family:'DM Mono',monospace;color:var(--text);min-width:74px}
+.gv-hm td:first-child{font-family:inherit;color:var(--text);font-size:12px;min-width:170px;padding-left:2px}
+.gv-hm td small{display:block;font-size:9.5px;opacity:.8;margin-top:1px}
+.gv-hm td.na{color:var(--text3);background:var(--bg3)}
+.gv-hm td.all{font-weight:700;box-shadow:inset 0 0 0 1px var(--border2)}
+.gv-hm tr.sum td{font-weight:700;border-top:2px solid var(--border)}
+.gv-hm tr.sum td:first-child{color:var(--text2)}
+.gv-legend{display:flex;align-items:center;gap:8px;font-size:10.5px;color:var(--text3)}
+.gv-legend i{display:inline-block;width:120px;height:8px;border-radius:4px}
 .gv-tbl tr.extra td{color:var(--text2);font-style:italic;background:var(--bg4)}
 </style>
 
@@ -242,6 +255,32 @@
     {% endif %}
   </div>
   <div class="gv-note" style="margin:-4px 0 14px">Charts show the top 12 product lines by revenue, in the same order, so a line can be compared across charts.</div>
+
+  <div class="card" style="margin-bottom:14px">
+    <div class="card-header">
+      <div class="card-title">TACoS % by product line and region</div>
+      <div class="gv-legend"><span>lower</span><i id="gvHmTacosKey"></i><span>higher ad cost</span></div>
+    </div>
+    <div class="card-body" style="padding:10px 12px">
+      <div class="gv-hm-wrap"><table class="gv-hm" id="gvHmTacos"></table></div>
+      <div class="gv-note">Each cell is PPC ÷ revenue ex-VAT for that product line in that region. Small figure = PPC spend (USD).</div>
+    </div>
+  </div>
+  {% if show_financials %}
+  <div class="card" style="margin-bottom:14px">
+    <div class="card-header">
+      <div class="card-title">GM % by product line and region (after PPC)</div>
+      <div class="gv-legend"><span>loss</span><i id="gvHmGmKey"></i><span>higher margin</span></div>
+    </div>
+    <div class="card-body" style="padding:10px 12px">
+      <div class="gv-hm-wrap"><table class="gv-hm" id="gvHmGm"></table></div>
+      <div class="gv-note">Each cell is gross margin ÷ revenue ex-VAT for that line in that region. Small figure = gross margin in USD — a smaller region can earn fewer dollars at a better percentage.</div>
+    </div>
+  </div>
+  {% endif %}
+  <div style="display:flex;justify-content:flex-end;margin:-6px 0 12px">
+    <button class="btn btn-secondary btn-sm" id="gvHmAll" onclick="GlobalView.hmToggle()">Show all product lines</button>
+  </div>
   <div class="gv-tbl-wrap" style="max-height:640px">
     <table class="gv-tbl" id="gvPlTable">
       <thead><tr id="gvPlHead"></tr></thead>
@@ -749,6 +788,72 @@ window.GlobalView = (function(){
     }
   }
 
+  // ── Product line × region heatmaps ────────────────────────────────────────
+  let hmAll = false;
+  function hexRgb(h){
+    h = (h || '').trim().replace('#', '');
+    if(h.length === 3) h = h.split('').map(c => c + c).join('');
+    const n = parseInt(h, 16); return isNaN(n) ? [128,128,128] : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function cellStyle(rgb, t, lightHue){       // t in 0..1 → tint strength
+    const a = 0.10 + 0.78 * Math.max(0, Math.min(1, t));
+    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    // White text only where it stays readable: never on a light hue (amber)
+    // in the light theme.
+    const ink = dark ? (a > 0.55 ? '#FFFFFF' : '#E6E9EE')
+                     : ((a > 0.55 && !lightHue) ? '#FFFFFF' : '#0F1111');
+    return `background:rgba(${rgb.join(',')},${a.toFixed(2)});color:${ink}`;
+  }
+  function heatmap(tableId, lines, opts){
+    const gs = (last ? last.groups : []).filter(g => lines.some(l => (l.rev_by_group || {})[g.code] > 0));
+    const vals = lines.flatMap(l => gs.map(g => opts.val(l, g.code))).filter(v => v !== null && v !== undefined);
+    const head = `<tr><th>Product line</th><th>All regions</th>${gs.map(g => `<th>${g.flag} ${g.label}</th>`).join('')}</tr>`;
+    const cell = (v, sub, tip, cls) => (v === null || v === undefined)
+      ? `<td class="na ${cls || ''}" title="No sales">–</td>`
+      : `<td class="${cls || ''}" style="${opts.style(v, vals)}" title="${tip}">${pc(v)}${sub ? `<small>${sub}</small>` : ''}</td>`;
+    const rows = lines.map(l => `<tr><td title="${l.name}">${l.name.length > 32 ? l.name.slice(0, 31) + '…' : l.name}</td>` +
+      cell(opts.all(l), opts.allSub(l), `${l.name} — all regions`, 'all') +
+      gs.map(g => cell(opts.val(l, g.code), opts.sub(l, g.code),
+        `${l.name} — ${g.label}: ${opts.tip(l, g.code)}`)).join('') + '</tr>').join('');
+    const sum = `<tr class="sum"><td>All product lines</td>` + cell(opts.total(), '', 'All lines, all regions', 'all') +
+      gs.map(g => cell(opts.region(g), '', `${g.label}, all lines`)).join('') + '</tr>';
+    $(tableId).innerHTML = '<thead>' + head + '</thead><tbody>' + rows + sum + '</tbody>';
+  }
+  function heatmaps(lines){
+    const ordered = lines.slice().sort((a,b) => b.revenue_usd - a.revenue_usd);
+    const shown = hmAll ? ordered : ordered.slice(0, 12);
+    $('gvHmAll').textContent = hmAll ? 'Show top 12 product lines' : `Show all ${ordered.length} product lines`;
+    $('gvHmAll').style.display = ordered.length > 12 ? '' : 'none';
+    const cs = getComputedStyle(document.documentElement);
+    const amber = hexRgb(getComputedStyle($('globalView')).getPropertyValue('--s-eu'));
+    const red = hexRgb(cs.getPropertyValue('--red')), green = hexRgb(cs.getPropertyValue('--teal'));
+    const grp = Object.fromEntries((last ? last.groups : []).map(g => [g.code, g]));
+    const tMax = Math.max(20, ...shown.flatMap(l => Object.values(l.tacos_by_group || {}).filter(v => v !== null)));
+    $('gvHmTacosKey').style.background = `linear-gradient(90deg, rgba(${amber},.1), rgba(${amber},.88))`;
+    heatmap('gvHmTacos', shown, {
+      val: (l, g) => (l.rev_by_group[g] > 0) ? (l.tacos_by_group || {})[g] : null,
+      all: l => l.tacos, allSub: l => usd(l.ppc_usd),
+      sub: () => '',
+      tip: (l, g) => `TACoS ${pc(l.tacos_by_group[g])} · revenue ${usd(l.rev_by_group[g])}`,
+      style: v => cellStyle(amber, v / tMax, true),
+      total: () => last && last.totals.tacos, region: g => g.tacos,
+    });
+    if(SHOW_FIN && $('gvHmGm')){
+      const all = shown.flatMap(l => Object.values(l.gm_pct_by_group || {}).filter(v => v !== null));
+      const gMax = Math.max(25, ...all.map(Math.abs));
+      $('gvHmGmKey').style.background = `linear-gradient(90deg, rgba(${red},.88), rgba(128,128,128,.12), rgba(${green},.88))`;
+      heatmap('gvHmGm', shown, {
+        val: (l, g) => (l.rev_by_group[g] > 0) ? (l.gm_pct_by_group || {})[g] : null,
+        all: l => l.gm_pct, allSub: l => usd(l.gm_usd),
+        sub: (l, g) => usd((l.gm_usd_by_group || {})[g]),
+        tip: (l, g) => `GM ${pc(l.gm_pct_by_group[g])} = ${usd(l.gm_usd_by_group[g])} on ${usd(l.rev_by_group[g])} revenue`,
+        style: v => cellStyle(v < 0 ? red : green, Math.abs(v) / gMax),
+        total: () => last && last.totals.gm_pct, region: g => g.gm_pct,
+      });
+    }
+  }
+  function hmToggle(){ hmAll = !hmAll; plRender(); }
+
   function plRender(){
     if(!pl) return;
     const {lines, types, term} = plRows();
@@ -758,6 +863,7 @@ window.GlobalView = (function(){
     else w.style.display = 'none';
     $('gvPlSub').textContent = `${pl.lines.length} product lines · ${pl.types.length} product types · all countries · USD`;
     plChart(lines);
+    heatmaps(lines);
 
     const tr = (r, cls, extra) => `<tr class="${cls}"${extra || ''}>` +
       PL_COLS.map(c => `<td>${c[1](r)}</td>`).join('') + '</tr>';
@@ -856,7 +962,7 @@ window.GlobalView = (function(){
   new MutationObserver(() => { if(last && $('globalView').style.display !== 'none'){ render(last); plRender(); } })
     .observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
 
-  return {load, exportCsv, render, plRender, plCsv, plMode: setPlMode,
+  return {load, exportCsv, render, plRender, plCsv, plMode: setPlMode, hmToggle,
           get data(){ return last; }, get products(){ return pl; }};
 })();
 </script>
