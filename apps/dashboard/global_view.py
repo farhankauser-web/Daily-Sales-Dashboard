@@ -83,6 +83,14 @@ def resolve_window(rng: str, today: date, *, historical: bool = False,
     return today, today
 
 
+def windows_for(mps, rng, *, historical=False, start=None, end=None) -> dict:
+    """{marketplace: (start, end)} — each on its own local calendar."""
+    if historical:
+        t = date.today()
+        return {m: resolve_window(rng, t, historical=True) for m in mps}
+    return {m: resolve_window(rng, local_today(m), start=start, end=end) for m in mps}
+
+
 def _pct(num, den):
     return round(num / den * 100, 2) if den else None
 
@@ -200,11 +208,7 @@ def build_global(allowed, rng: str = 'today', *, historical: bool = False,
                 'series': {'dates': [], 'groups': {}}, 'fx': [], 'warnings':
                 ['No marketplaces available for the Global view.']}
 
-    if historical:
-        t = date.today()
-        windows = {m: resolve_window(rng, t, historical=True) for m in mps}
-    else:
-        windows = {m: resolve_window(rng, local_today(m), start=start, end=end) for m in mps}
+    windows = windows_for(mps, rng, historical=historical, start=start, end=end)
 
     per, by_day, fx_info, warnings = _aggregate(mps, windows, show_financials)
 

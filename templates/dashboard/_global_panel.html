@@ -48,6 +48,24 @@
 .gv-tbl .dim{color:var(--text3)}
 .gv-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:middle}
 .gv-note{font-size:10.5px;color:var(--text3);margin-top:8px;line-height:1.5}
+.gv-sec{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:26px 0 10px}
+.gv-sec .sub{font-size:11px;font-weight:400;color:var(--text3);margin-left:6px}
+.gv-ctrl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.gv-ctrl select,.gv-ctrl input{font-size:11.5px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg2);color:var(--text)}
+.gv-root .view-toggle{display:flex;border:1px solid var(--border2);border-radius:4px;overflow:hidden}
+.gv-root .view-btn{padding:5px 12px;border:none;border-right:1px solid var(--border2);background:var(--bg2);color:var(--text2);font-size:11.5px;cursor:pointer}
+.gv-root .view-btn:last-child{border-right:none}
+.gv-root .view-btn.active{background:var(--navy);color:#fff;font-weight:600}
+:root[data-theme="dark"] .gv-root .view-btn.active{background:var(--orange);color:#1A1206}
+.gv-mix{display:flex;width:120px;height:9px;border-radius:5px;overflow:hidden;background:var(--bg3);gap:1px}
+.gv-mix i{display:block;height:100%}
+.gv-tbl tr.ptype{cursor:pointer}
+.gv-tbl tr.ptype td:first-child::before{content:'▸';display:inline-block;width:14px;color:var(--text3);transition:transform .15s}
+.gv-tbl tr.ptype.open td:first-child::before{transform:rotate(90deg)}
+.gv-tbl tr.pline-child{display:none}
+.gv-tbl tr.pline-child.open{display:table-row}
+.gv-tbl tr.pline-child td:first-child{padding-left:30px;color:var(--text2)}
+.gv-tbl tr.extra td{color:var(--text2);font-style:italic;background:var(--bg4)}
 </style>
 
 <div class="gv-root" id="globalView" style="display:none">
@@ -147,6 +165,43 @@
       <tbody id="gvTBody"><tr><td colspan="16" style="text-align:center;padding:28px;color:var(--text3)">Loading…</td></tr></tbody>
     </table>
   </div>
+  <div class="gv-sec">
+    <div class="section-title">Performance by product line <span class="sub" id="gvPlSub">all countries · USD</span></div>
+    <div class="gv-ctrl">
+      <div class="view-toggle">
+        <button class="view-btn active" id="gvPlByLine" onclick="GlobalView.plMode('line')">Product lines</button>
+        <button class="view-btn" id="gvPlByType" onclick="GlobalView.plMode('type')">By product type</button>
+      </div>
+      <select id="gvPlSort" onchange="GlobalView.plRender()" title="Sort by">
+        <option value="revenue_usd">Sort: Revenue</option>
+        <option value="units">Sort: Units</option>
+        <option value="ppc_usd">Sort: PPC spend</option>
+        <option value="tacos">Sort: TACoS</option>
+        {% if show_financials %}<option value="gm_usd">Sort: Gross margin</option>
+        <option value="gm_pct">Sort: GM%</option>{% endif %}
+      </select>
+      <input type="search" id="gvPlSearch" placeholder="Search product…" oninput="GlobalView.plRender()" style="width:160px">
+      <button class="btn btn-secondary btn-sm" onclick="GlobalView.plCsv()">↓ CSV</button>
+    </div>
+  </div>
+  <div class="gv-warn" id="gvPlWarn"></div>
+  <div class="card" style="margin-bottom:14px">
+    <div class="card-header"><div class="card-title" id="gvPlChartTitle">Top product lines by revenue (USD), split by region</div></div>
+    <div class="card-body" style="padding:12px"><div class="gv-chart" id="gvPlChartBox"><canvas id="gvPlChart"></canvas></div></div>
+  </div>
+  <div class="gv-tbl-wrap" style="max-height:640px">
+    <table class="gv-tbl" id="gvPlTable">
+      <thead><tr id="gvPlHead"></tr></thead>
+      <tbody id="gvPlBody"><tr><td colspan="15" style="text-align:center;padding:28px;color:var(--text3)">Loading product lines…</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="gv-note">
+    Product lines are product type + pack size from the catalog title, the same grouping as the per-country
+    Product Line Analysis, built from the daily per-SKU sales Pulse already stores. PPC per line = Sponsored Products
+    spend by advertised SKU (scaled up to the SP campaign total) plus Sponsored Brands/Display spend matched by campaign
+    prefix; spend that can't be tied to a line is shown as "Unattributed PPC" so the table reconciles to total PPC.
+  </div>
   <div class="gv-note">
     Each day's money is converted at that day's European Central Bank reference rate (weekends and holidays use the
     last published rate, so today uses yesterday's until ECB publishes around 16:00 CET). AED and SAR use their USD pegs
@@ -159,6 +214,9 @@
 <script>
 window.GlobalView = (function(){
   const API = "{% url 'dashboard:api_global' %}";
+  const API_PL = "{% url 'dashboard:api_global_products' %}";
+  let pl = null, plMode = 'line', plSeq = 0;
+  const plOpen = new Set();
   const SHOW_FIN = {{ show_financials|yesno:"true,false" }};
   const charts = {};
   let last = null, reqSeq = 0;
@@ -442,11 +500,182 @@ window.GlobalView = (function(){
       if(seq !== reqSeq) return;                 // a newer request superseded this one
       if(!res.ok || d.error) throw new Error(d.error || res.statusText);
       render(d);
+      loadProducts(q);
     }catch(e){
       if(seq !== reqSeq) return;
       $('gvScope').textContent = '🌐 Global · failed to load';
       const w = $('gvWarn'); w.textContent = '⚠ ' + e.message; w.style.display = 'block';
     }
+  }
+
+  // ── Product lines ─────────────────────────────────────────────────────────
+  async function loadProducts(q){
+    const seq = ++plSeq;
+    $('gvPlBody').innerHTML = `<tr><td colspan="15" style="text-align:center;padding:28px;color:var(--text3)"><span class="spin">⟳</span> Loading product lines…</td></tr>`;
+    try{
+      const res = await fetch(API_PL + '?' + q.toString(), {headers:{'Accept':'application/json'}});
+      const d = await res.json();
+      if(seq !== plSeq) return;
+      if(!res.ok || d.error) throw new Error(d.error || res.statusText);
+      pl = d; plRender();
+    }catch(e){
+      if(seq !== plSeq) return;
+      $('gvPlBody').innerHTML = `<tr><td colspan="15" style="text-align:center;padding:28px;color:var(--red)">Product lines failed to load: ${e.message}</td></tr>`;
+    }
+  }
+
+  function setPlMode(m){
+    plMode = m;
+    $('gvPlByLine').classList.toggle('active', m === 'line');
+    $('gvPlByType').classList.toggle('active', m === 'type');
+    plRender();
+  }
+
+  function mixBar(r){
+    const tot = Object.values(r.rev_by_group).reduce((a,b) => a + b, 0);
+    if(!tot) return '<span class="dim">–</span>';
+    const lbl = (last ? last.groups : []).reduce((o,g) => (o[g.code] = g.flag + ' ' + g.label, o), {});
+    const segs = Object.entries(r.rev_by_group).filter(([,v]) => v > 0).sort((a,b) => b[1] - a[1]);
+    const tip = segs.map(([g,v]) => `${lbl[g] || g.toUpperCase()} ${(v / tot * 100).toFixed(0)}%`).join(' · ');
+    return `<span class="gv-mix" title="${tip}">` +
+      segs.map(([g,v]) => `<i style="width:${v / tot * 100}%;background:${color(g)}"></i>`).join('') + '</span>';
+  }
+
+  const PL_COLS = [
+    ['Product line',   r => r.name],
+    ['SKUs',           r => n0(r.skus)],
+    ['Region mix',     r => mixBar(r)],
+    ['Units',          r => n0(r.units)],
+    ['Unit share',     r => pc(r.share_units)],
+    ['Revenue (USD)',  r => usd(r.revenue_usd)],
+    ['Share',          r => pc(r.share_revenue)],
+    ['ASP (USD)',      r => usd2(r.asp_usd)],
+    ['PPC (USD)',      r => usd(r.ppc_usd)],
+    ['TACoS',          r => pc(r.tacos)],
+    ['CM (USD)',       r => usd(r.cm_usd), true],
+    ['CM%',            r => pc(r.cm_pct), true],
+    ['GM (USD)',       r => usd(r.gm_usd), true],
+    ['GM%',            r => pc(r.gm_pct), true],
+  ].filter(c => SHOW_FIN || !c[2]);
+
+  function plRows(){
+    const term = ($('gvPlSearch').value || '').trim().toLowerCase();
+    const key = $('gvPlSort').value;
+    const by = (a,b) => ((b[key] ?? -Infinity) - (a[key] ?? -Infinity));
+    let lines = pl.lines.filter(l => !term || l.name.toLowerCase().includes(term));
+    return {lines: lines.sort(by), types: pl.types.slice().sort(by), term};
+  }
+
+  function plChart(lines){
+    const ink = themeInk();
+    const top = lines.slice().sort((a,b) => b.revenue_usd - a.revenue_usd).slice(0, 12);
+    $('gvPlChartBox').style.height = Math.max(160, top.length * 28 + 70) + 'px';
+    const gs = last ? last.groups : [];
+    const opts = baseOpts(ink, true, usd);
+    opts.indexAxis = 'y';
+    opts.interaction = {mode:'index', axis:'y', intersect:false};
+    opts.scales = {
+      x:{stacked:true, beginAtZero:true, grid:{color:'rgba(128,128,128,0.10)'}, border:{display:false},
+         ticks:{color:ink.text3, font:{size:10}, maxTicksLimit:6, callback: v => usd(v)}},
+      y:{stacked:true, grid:{display:false}, ticks:{color:ink.text2, font:{size:11}}}
+    };
+    opts.plugins.legend = {display:true, position:'bottom', labels:{color:ink.text2, boxWidth:10, boxHeight:10, font:{size:11}}};
+    opts.plugins.tooltip.callbacks.label = c => ' ' + c.dataset.label + ': ' + usd(c.parsed.x);
+    opts.plugins.tooltip.callbacks.footer = items => 'Total: ' + usd(items.reduce((a,i) => a + (i.parsed.x || 0), 0));
+    opts.plugins.tooltip.filter = i => i.parsed.x > 0;
+    opts.plugins.tooltip.itemSort = (a,b) => b.parsed.x - a.parsed.x;
+    chart('gvPlChart', {type:'bar', data:{
+      labels: top.map(l => l.name.length > 34 ? l.name.slice(0, 33) + '…' : l.name),
+      datasets: gs.map(g => ({label: g.flag + ' ' + g.label,
+        data: top.map(l => l.rev_by_group[g.code] || 0), backgroundColor: color(g.code),
+        borderColor: ink.surface, borderWidth: {right:1, left:0, top:0, bottom:0}, maxBarThickness: 18}))
+    }, options: opts});
+  }
+
+  function plRender(){
+    if(!pl) return;
+    const {lines, types, term} = plRows();
+    $('gvPlHead').innerHTML = PL_COLS.map(c => `<th>${c[0]}</th>`).join('');
+    const w = $('gvPlWarn');
+    if(pl.warnings && pl.warnings.length){ w.innerHTML = '⚠ ' + pl.warnings.join('<br>⚠ '); w.style.display = 'block'; }
+    else w.style.display = 'none';
+    $('gvPlSub').textContent = `${pl.lines.length} product lines · ${pl.types.length} product types · all countries · USD`;
+    plChart(lines);
+
+    const tr = (r, cls, extra) => `<tr class="${cls}"${extra || ''}>` +
+      PL_COLS.map(c => `<td>${c[1](r)}</td>`).join('') + '</tr>';
+    let html = '';
+    if(plMode === 'type' && !term){
+      const byKey = Object.fromEntries(lines.map(l => [l.key, l]));
+      for(const t of types){
+        const open = plOpen.has(t.product_type);
+        html += tr(Object.assign({}, t, {name: t.name + ` <span class="dim">(${t.lines.length})</span>`}),
+                   'ptype' + (open ? ' open' : ''), ` data-type="${encodeURIComponent(t.product_type)}"`);
+        t.lines.map(k => byKey[k]).filter(Boolean).sort((a,b) => {
+          const key = $('gvPlSort').value; return (b[key] ?? -Infinity) - (a[key] ?? -Infinity);
+        }).forEach(l => { html += tr(Object.assign({}, l, {name: l.pack !== '—' ? l.pack : l.name}),
+                          'pline-child' + (open ? ' open' : ''), ` data-parent="${encodeURIComponent(t.product_type)}"`); });
+      }
+    } else {
+      lines.forEach(l => { html += tr(l, ''); });
+    }
+    if(!lines.length) html = `<tr><td colspan="15" style="text-align:center;padding:24px;color:var(--text3)">No product sales in this period${term ? ' match “' + term + '”' : ''}.</td></tr>`;
+
+    if(pl.unmapped && pl.unmapped.units && !term){
+      html += tr(Object.assign({}, pl.unmapped, {name: 'SKUs not in the catalog'}), 'extra',
+                 ` title="${(pl.unmapped.sku_list || []).join(', ')}"`);
+    }
+    if(pl.ppc_unattributed_usd > 0.5 && !term){
+      const blank = {name:'Unattributed PPC', skus:null, rev_by_group:{}, units:null, share_units:null,
+        revenue_usd:null, share_revenue:null, asp_usd:null, ppc_usd: pl.ppc_unattributed_usd, tacos:null,
+        cm_usd:null, cm_pct:null, gm_usd: SHOW_FIN ? -pl.ppc_unattributed_usd : null, gm_pct:null};
+      html += tr(blank, 'extra', ' title="Ad spend on campaigns whose product line could not be identified"');
+    }
+    const all = pl.lines.concat(pl.unmapped ? [pl.unmapped] : []);
+    const sum = f => all.reduce((a,l) => a + (l[f] || 0), 0);
+    if(!term){
+      const rev = sum('revenue_usd'), revNet = sum('revenue_net_usd'), ppc = sum('ppc_usd') + pl.ppc_unattributed_usd;
+      const cm = SHOW_FIN ? sum('cm_usd') : null, gm = SHOW_FIN ? cm - ppc : null, units = sum('units');
+      const groups = {}; all.forEach(l => Object.entries(l.rev_by_group).forEach(([g,v]) => groups[g] = (groups[g] || 0) + v));
+      html += tr({name:'Total', skus: all.reduce((a,l) => a + l.skus, 0), rev_by_group: groups, units,
+        share_units: units ? 100 : null, revenue_usd: rev, share_revenue: rev ? 100 : null,
+        asp_usd: units ? rev / units : null, ppc_usd: ppc, tacos: revNet ? ppc / revNet * 100 : null,
+        cm_usd: cm, cm_pct: SHOW_FIN && revNet ? cm / revNet * 100 : null,
+        gm_usd: gm, gm_pct: SHOW_FIN && revNet ? gm / revNet * 100 : null}, 'tot');
+    }
+    $('gvPlBody').innerHTML = html;
+    $('gvPlBody').querySelectorAll('tr.ptype').forEach(row => row.addEventListener('click', () => {
+      const t = decodeURIComponent(row.dataset.type);
+      plOpen.has(t) ? plOpen.delete(t) : plOpen.add(t);
+      row.classList.toggle('open');
+      $('gvPlBody').querySelectorAll(`tr[data-parent="${row.dataset.type}"]`).forEach(c => c.classList.toggle('open'));
+    }));
+  }
+
+  function plCsv(){
+    if(!pl) return;
+    const hdr = ['Product type','Pack','Product line','SKUs','Units','Unit share %','Revenue USD','Revenue ex-VAT USD',
+                 'Revenue share %','ASP USD','PPC USD','TACoS %'].concat(SHOW_FIN ? ['CM USD','CM %','GM USD','GM %'] : [])
+                 .concat((last ? last.groups : []).map(g => 'Revenue USD ' + g.label));
+    const line = r => [r.product_type, r.pack, r.name, r.skus, r.units, r.share_units, r.revenue_usd, r.revenue_net_usd,
+      r.share_revenue, r.asp_usd, r.ppc_usd, r.tacos].concat(SHOW_FIN ? [r.cm_usd, r.cm_pct, r.gm_usd, r.gm_pct] : [])
+      .concat((last ? last.groups : []).map(g => (r.rev_by_group || {})[g.code] || 0));
+    const rows = [hdr].concat(pl.lines.map(line));
+    if(pl.unmapped) rows.push(line(Object.assign({}, pl.unmapped, {name:'SKUs not in the catalog'})));
+    if(pl.ppc_unattributed_usd) rows.push(['', '', 'Unattributed PPC', '', '', '', '', '', '', '', pl.ppc_unattributed_usd]);
+    download(rows, `global_product_lines_${pl.start}_${pl.end}.csv`);
+  }
+
+  function download(rows, name){
+    const csv = rows.map(r => r.map(v => {
+      v = (v === null || v === undefined) ? '' : String(v);
+      return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+    }).join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
   function exportCsv(){
@@ -463,21 +692,14 @@ window.GlobalView = (function(){
     const rows = [hdr].concat(last.countries.map(line))
       .concat([line(Object.assign({}, t, {label:'Global', mp:'', currency:'USD', revenue_native:'',
                                           share_revenue:100, share_units:100}))]);
-    const csv = rows.map(r => r.map(v => {
-      v = (v === null || v === undefined) ? '' : String(v);
-      return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
-    }).join(',')).join('\n');
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}));
-    a.download = `global_${last.range}_${last.start}_${last.end}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    download(rows, `global_${last.range}_${last.start}_${last.end}.csv`);
   }
 
   // Re-draw in the new palette when the theme toggles.
-  new MutationObserver(() => { if(last && $('globalView').style.display !== 'none') render(last); })
+  new MutationObserver(() => { if(last && $('globalView').style.display !== 'none'){ render(last); plRender(); } })
     .observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
 
-  return {load, exportCsv, render, get data(){ return last; }};
+  return {load, exportCsv, render, plRender, plCsv, plMode: setPlMode,
+          get data(){ return last; }, get products(){ return pl; }};
 })();
 </script>

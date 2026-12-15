@@ -557,13 +557,11 @@ def _historical_global(request, period):
     })
 
 
-@login_required
-@permission_required('can_view_dashboard')
-def api_global(request):
-    """JSON for the Global panel. ?range=today|yesterday|mtd|7d|30d|custom
-    (&start=&end=), or ?view=historical&range=7d|30d|90d|ytd. Only the
-    marketplaces this user may see are added up."""
-    from .global_view import build_global, DASHBOARD_RANGES, HISTORICAL_RANGES
+def _global_args(request):
+    """Validated arguments shared by the Global endpoints, or a JsonResponse
+    error. ?range=today|yesterday|mtd|7d|30d|custom (&start=&end=), or
+    ?view=historical&range=7d|30d|90d|ytd."""
+    from .global_view import DASHBOARD_RANGES, HISTORICAL_RANGES
 
     historical = request.GET.get('view') == 'historical'
     if historical and not (request.user.is_superuser
@@ -583,13 +581,40 @@ def api_global(request):
         if start > end or (end - start).days > 366:
             return JsonResponse({'error': 'custom range must be 1–367 days, start ≤ end'},
                                 status=400)
-    data = build_global(
-        _allowed_marketplaces(request.user), rng, historical=historical,
-        start=start, end=end,
-        show_financials=request.user.is_superuser
-                        or request.user.has_perm_flag('can_view_financials'),
-    )
-    return JsonResponse(data)
+    return {
+        'allowed': _allowed_marketplaces(request.user), 'rng': rng,
+        'historical': historical, 'start': start, 'end': end,
+        'show_financials': request.user.is_superuser
+                           or request.user.has_perm_flag('can_view_financials'),
+    }
+
+
+@login_required
+@permission_required('can_view_dashboard')
+def api_global(request):
+    """JSON for the Global panel. Only the marketplaces this user may see are
+    added up."""
+    from .global_view import build_global
+    a = _global_args(request)
+    if isinstance(a, JsonResponse):
+        return a
+    return JsonResponse(build_global(
+        a['allowed'], a['rng'], historical=a['historical'], start=a['start'],
+        end=a['end'], show_financials=a['show_financials']))
+
+
+@login_required
+@permission_required('can_view_dashboard')
+def api_global_products(request):
+    """JSON for the Global panel's product-line section (loaded after the
+    headline figures, as it reads per-SKU rows)."""
+    from .global_products import build_global_products
+    a = _global_args(request)
+    if isinstance(a, JsonResponse):
+        return a
+    return JsonResponse(build_global_products(
+        a['allowed'], a['rng'], historical=a['historical'], start=a['start'],
+        end=a['end'], show_financials=a['show_financials']))
 
 
 # ── AJAX: Product-line cumulative analysis ────────────────────────────────────
