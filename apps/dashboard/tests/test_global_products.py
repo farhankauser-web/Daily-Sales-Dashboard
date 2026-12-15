@@ -77,6 +77,20 @@ class ProductLineTests(TestCase):
         self.assertAlmostEqual(bt['gm_usd'], bt['cm_usd'] - 60, places=2)
         self.assertAlmostEqual(bt['gm_per_unit_usd'], round((bt['cm_usd'] - 60) / 17, 2), places=2)
 
+    def test_ratios_per_region(self):
+        d = self.build()
+        bt = next(l for l in d['lines'] if l['name'].startswith('Bath Towel'))
+        # USA: PPC 60 on revenue 450 → 13.33%; UK: no PPC on £60 → 0%
+        self.assertAlmostEqual(bt['tacos_by_group']['usa'], 13.33, places=2)
+        self.assertEqual(bt['tacos_by_group']['uk'], 0.0)
+        self.assertIsNone(bt['tacos_by_group']['ae'])                # no sales there
+        # UK GM% = CM £15 / revenue ex-VAT £50 (VAT 20%) = 30%
+        self.assertAlmostEqual(bt['gm_pct_by_group']['uk'], 30.0, places=2)
+        self.assertAlmostEqual(bt['gm_pct_by_group']['usa'], (135 - 60) / 450 * 100, places=2)
+        self.assertAlmostEqual(bt['gm_usd_by_group']['uk'], 15 * 1.25, places=2)
+        hidden = self.build(show_financials=False)
+        self.assertNotIn('gm_pct_by_group', hidden['lines'][0])
+
     def test_lines_never_exceed_the_day_total(self):
         DailyMetric.objects.filter(date=D1).update(ppc_spend=Decimal('30'))   # total 52 < 115 attributed
         d = self.build()

@@ -69,7 +69,9 @@ class _Catalog:
 def _blank():
     return {'units': 0, 'revenue_usd': 0.0, 'revenue_net_usd': 0.0, 'ppc_usd': 0.0,
             'cm_usd': 0.0, 'skus': set(), 'mps': set(),
-            'rev_by_group': defaultdict(float), 'units_by_group': defaultdict(int)}
+            'rev_by_group': defaultdict(float), 'units_by_group': defaultdict(int),
+            'net_by_group': defaultdict(float), 'ppc_by_group': defaultdict(float),
+            'cm_by_group': defaultdict(float)}
 
 
 def build_global_products(allowed, rng='today', *, historical=False, start=None,
@@ -129,6 +131,8 @@ def build_global_products(allowed, rng='today', *, historical=False, start=None,
         L['revenue_net_usd'] += rev_usd * nf[mp]
         L['cm_usd'] += float(cm or 0) * k_usd
         L['rev_by_group'][g] += rev_usd
+        L['net_by_group'][g] += rev_usd * nf[mp]
+        L['cm_by_group'][g] += float(cm or 0) * k_usd
 
     # ── PPC: SP by advertised SKU/ASIN, scaled to the SP campaign total ────
     ppc_total = 0.0
@@ -174,6 +178,7 @@ def build_global_products(allowed, rng='today', *, historical=False, start=None,
         fit = mp_total / attributed if attributed > mp_total > 0 else 1.0
         for k, v in mp_lines.items():
             lines[k]['ppc_usd'] += v * fit
+            lines[k]['ppc_by_group'][group_of(mp)] += v * fit
         ppc_total += mp_total
         unattributed += max(0.0, mp_total - attributed)
 
@@ -194,12 +199,21 @@ def build_global_products(allowed, rng='today', *, historical=False, start=None,
             'skus': len(L['skus']), 'marketplaces': sorted(L['mps'], key=list(MARKETPLACES).index),
             'rev_by_group': {g: round(L['rev_by_group'].get(g, 0.0), 2) for g in GROUP_CODES},
             'units_by_group': {g: L['units_by_group'].get(g, 0) for g in GROUP_CODES},
+            # Per region: the same line's ratios, each on that region's own
+            # revenue ex-VAT, so a small region with a better margin shows it.
+            'tacos_by_group': {g: _pct(L['ppc_by_group'].get(g, 0.0), L['net_by_group'].get(g, 0.0))
+                               for g in GROUP_CODES},
         }
         if show_financials:
             gm = L['cm_usd'] - L['ppc_usd']
             out.update(cm_usd=round(L['cm_usd'], 2), cm_pct=_pct(L['cm_usd'], rev_net),
                        gm_usd=round(gm, 2), gm_pct=_pct(gm, rev_net),
                        gm_per_unit_usd=round(gm / L['units'], 2) if L['units'] else None)
+            gm_g = {g: L['cm_by_group'].get(g, 0.0) - L['ppc_by_group'].get(g, 0.0)
+                    for g in GROUP_CODES}
+            out['gm_usd_by_group'] = {g: round(v, 2) for g, v in gm_g.items()}
+            out['gm_pct_by_group'] = {g: _pct(gm_g[g], L['net_by_group'].get(g, 0.0))
+                                      for g in GROUP_CODES}
         else:
             out.update(cm_usd=None, cm_pct=None, gm_usd=None, gm_pct=None,
                        gm_per_unit_usd=None)
@@ -223,6 +237,9 @@ def build_global_products(allowed, rng='today', *, historical=False, start=None,
             T['rev_by_group'][g] += v
         for g, v in L['units_by_group'].items():
             T['units_by_group'][g] += v
+        for f in ('net_by_group', 'ppc_by_group', 'cm_by_group'):
+            for g, v in L[f].items():
+                T[f][g] += v
     out_lines.sort(key=lambda x: -x['revenue_usd'])
     types = sorted((finish(T, pt, pt, '', pt) for pt, T in by_type.items()),
                    key=lambda x: -x['revenue_usd'])
