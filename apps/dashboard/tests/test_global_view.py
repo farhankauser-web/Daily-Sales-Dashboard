@@ -83,6 +83,18 @@ class BuildGlobalTests(TestCase):
         self.assertEqual(de['revenue_usd'], 0)
         self.assertTrue(any('No EUR' in w for w in d['warnings']))
 
+    def test_margin_series(self):
+        d = self.g()
+        usa = d['series']['groups']['usa']
+        self.assertEqual(usa['cm_usd'], [300.0, 600.0])
+        self.assertEqual(usa['gm_usd'], [200.0, 400.0])
+        self.assertAlmostEqual(d['series']['gm_usd'][0], d['series']['cm_usd'][0] - d['series']['ppc_usd'][0], places=2)
+        self.assertEqual(len(d['series']['gm_pct']), 2)
+        self.assertAlmostEqual(d['groups'][0]['gm_per_unit_usd'], 600 / 120, places=2)
+        hidden = self.g(show_financials=False)
+        self.assertNotIn('gm_usd', hidden['series'])
+        self.assertNotIn('cm_usd', hidden['series']['groups']['usa'])
+
     def test_financials_hidden(self):
         t = self.g(show_financials=False)['totals']
         self.assertIsNone(t['cm_usd'])

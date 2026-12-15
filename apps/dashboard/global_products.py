@@ -190,9 +190,11 @@ def build_global_products(allowed, rng='today', *, historical=False, start=None,
         if show_financials:
             gm = L['cm_usd'] - L['ppc_usd']
             out.update(cm_usd=round(L['cm_usd'], 2), cm_pct=_pct(L['cm_usd'], rev_net),
-                       gm_usd=round(gm, 2), gm_pct=_pct(gm, rev_net))
+                       gm_usd=round(gm, 2), gm_pct=_pct(gm, rev_net),
+                       gm_per_unit_usd=round(gm / L['units'], 2) if L['units'] else None)
         else:
-            out.update(cm_usd=None, cm_pct=None, gm_usd=None, gm_pct=None)
+            out.update(cm_usd=None, cm_pct=None, gm_usd=None, gm_pct=None,
+                       gm_per_unit_usd=None)
         return out
 
     out_lines, by_type = [], defaultdict(_blank)

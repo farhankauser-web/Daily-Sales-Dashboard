@@ -24,7 +24,9 @@
 .gv-delta.up{color:var(--green)} .gv-delta.down{color:var(--red)} .gv-delta.flat{color:var(--text3)}
 .gv-grid2{display:grid;grid-template-columns:2fr 1fr;gap:14px;margin-bottom:14px}
 .gv-grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:16px}
-@media (max-width:1100px){.gv-grid2,.gv-grid3{grid-template-columns:1fr}}
+.gv-grid2e{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+@media (max-width:1100px){.gv-grid2,.gv-grid3,.gv-grid2e{grid-template-columns:1fr}}
+.gv-subhead{font-size:12px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.04em;margin:6px 0 10px}
 .gv-chart{position:relative;height:330px}
 .gv-chart.sm{height:190px}
 .gv-share{display:flex;flex-direction:column;gap:9px;padding:4px 2px}
@@ -155,6 +157,36 @@
     </div>
   </div>
 
+  {% if show_financials %}
+  <div class="gv-subhead">Profitability</div>
+  <div class="gv-grid2e">
+    <div class="card">
+      <div class="card-header"><div class="card-title" id="gvCmTitle">Contribution margin by region (USD)</div>
+        <span class="badge badge-blue" title="Revenue ex-VAT − COGS − Amazon fees − fulfilment">before PPC</span></div>
+      <div class="card-body" style="padding:12px"><div class="gv-chart"><canvas id="gvCmChart"></canvas></div></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title" id="gvGmTitle">Gross margin by region (USD)</div>
+        <span class="badge badge-blue" title="Contribution margin − PPC spend">after PPC</span></div>
+      <div class="card-body" style="padding:12px"><div class="gv-chart"><canvas id="gvGmChart"></canvas></div></div>
+    </div>
+  </div>
+  <div class="gv-grid3">
+    <div class="card">
+      <div class="card-header"><div class="card-title" id="gvMarginTrendTitle">CM% vs GM%, all regions</div></div>
+      <div class="card-body" style="padding:12px"><div class="gv-chart sm"><canvas id="gvMarginTrendChart"></canvas></div></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">CM% vs GM% by region</div></div>
+      <div class="card-body" style="padding:12px"><div class="gv-chart sm"><canvas id="gvMarginRegionChart"></canvas></div></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">Gross margin per unit by region (USD)</div></div>
+      <div class="card-body" style="padding:12px"><div class="gv-chart sm"><canvas id="gvGmUnitChart"></canvas></div></div>
+    </div>
+  </div>
+  {% endif %}
+
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
     <div class="section-title">Country breakdown <span style="font-size:11px;font-weight:400;color:var(--text3);margin-left:6px">native currency → USD at the ECB daily rate</span></div>
     <button class="btn btn-secondary btn-sm" onclick="GlobalView.exportCsv()">↓ CSV</button>
@@ -189,6 +221,27 @@
     <div class="card-header"><div class="card-title" id="gvPlChartTitle">Top product lines by revenue (USD), split by region</div></div>
     <div class="card-body" style="padding:12px"><div class="gv-chart" id="gvPlChartBox"><canvas id="gvPlChart"></canvas></div></div>
   </div>
+  <div class="gv-grid2e">
+    <div class="card">
+      <div class="card-header"><div class="card-title">Units by product line, split by region</div></div>
+      <div class="card-body" style="padding:12px"><div class="gv-chart pl-box"><canvas id="gvPlUnitsChart"></canvas></div></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">TACoS by product line</div></div>
+      <div class="card-body" style="padding:12px"><div class="gv-chart pl-box"><canvas id="gvPlTacosChart"></canvas></div></div>
+    </div>
+    {% if show_financials %}
+    <div class="card">
+      <div class="card-header"><div class="card-title">Gross margin by product line (USD, after PPC)</div></div>
+      <div class="card-body" style="padding:12px"><div class="gv-chart pl-box"><canvas id="gvPlGmChart"></canvas></div></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">CM% vs GM% by product line</div></div>
+      <div class="card-body" style="padding:12px"><div class="gv-chart pl-box"><canvas id="gvPlMarginChart"></canvas></div></div>
+    </div>
+    {% endif %}
+  </div>
+  <div class="gv-note" style="margin:-4px 0 14px">Charts show the top 12 product lines by revenue, in the same order, so a line can be compared across charts.</div>
   <div class="gv-tbl-wrap" style="max-height:640px">
     <table class="gv-tbl" id="gvPlTable">
       <thead><tr id="gvPlHead"></tr></thead>
@@ -307,7 +360,7 @@ window.GlobalView = (function(){
       labels:{color:ink.text2, boxWidth:10, boxHeight:10, font:{size:11}}};
     opts.plugins.tooltip.callbacks.footer = items => 'Total: ' + fmt(items.reduce((a,i) => a + (i.parsed.y || 0), 0));
     opts.plugins.tooltip.itemSort = (a,b) => b.parsed.y - a.parsed.y;
-    opts.plugins.tooltip.filter = i => i.parsed.y > 0;
+    opts.plugins.tooltip.filter = i => i.parsed.y !== 0;
     chart(id, {type:'bar', data:{labels: d.series.dates.map(shortDate), datasets: ds}, options: opts});
   }
 
@@ -346,6 +399,58 @@ window.GlobalView = (function(){
     opts.plugins.tooltip.callbacks.label = c => ' ' + label + ': ' + fmt(c.parsed.y);
     chart(id, {type:'bar', data:{labels: d.series.dates.map(shortDate), datasets:[{
       label, data: values, backgroundColor: ink.accent, borderRadius: 2, maxBarThickness: 22 }]}, options: opts});
+  }
+
+  // Horizontal bars, one value per category. Negative values (a loss) are red.
+  function hbars(id, labels, values, fmt, label, colors){
+    const ink = themeInk();
+    const opts = baseOpts(ink, false, fmt);
+    opts.indexAxis = 'y';
+    opts.interaction = {mode:'nearest', axis:'y', intersect:false};
+    opts.scales = {
+      x:{grid:{color:'rgba(128,128,128,0.10)'}, border:{display:false},
+         ticks:{color:ink.text3, font:{size:10}, maxTicksLimit:5, callback: v => fmt(v)}},
+      y:{grid:{display:false}, ticks:{color:ink.text2, font:{size:11}}}
+    };
+    opts.plugins.tooltip.callbacks.label = c => ' ' + label + ': ' + fmt(c.parsed.x);
+    const red = getComputedStyle(document.documentElement).getPropertyValue('--red').trim() || '#C40000';
+    chart(id, {type:'bar', data:{labels, datasets:[{label, data: values,
+      backgroundColor: values.map((v, i) => (v !== null && v < 0) ? red : (Array.isArray(colors) ? colors[i] : (colors || ink.accent))),
+      borderRadius: 4, maxBarThickness: 18}]}, options: opts});
+  }
+
+  // Two measures on the same % scale, side by side per category.
+  function pairBars(id, labels, a, b, horizontal){
+    const ink = themeInk();
+    const opts = baseOpts(ink, false, pc);
+    opts.plugins.legend = {display:true, position:'bottom', labels:{color:ink.text2, boxWidth:10, boxHeight:10, font:{size:11}}};
+    if(horizontal){
+      opts.indexAxis = 'y';
+      opts.interaction = {mode:'index', axis:'y', intersect:false};
+      opts.scales = {
+        x:{grid:{color:'rgba(128,128,128,0.10)'}, border:{display:false}, ticks:{color:ink.text3, font:{size:10}, maxTicksLimit:5, callback: v => pc(v)}},
+        y:{grid:{display:false}, ticks:{color:ink.text2, font:{size:11}}}};
+      opts.plugins.tooltip.callbacks.label = c => ' ' + c.dataset.label + ': ' + pc(c.parsed.x);
+    } else {
+      opts.scales.x.ticks.maxTicksLimit = 8;
+      opts.scales.y.beginAtZero = true;
+    }
+    chart(id, {type:'bar', data:{labels, datasets:[
+      {label: a.label, data: a.data, backgroundColor: ink.text3, borderRadius: 3, maxBarThickness: 14},
+      {label: b.label, data: b.data, backgroundColor: ink.accent, borderRadius: 3, maxBarThickness: 14}]}, options: opts});
+  }
+
+  // Two % lines over time on one axis.
+  function pairLines(id, d, a, b){
+    const ink = themeInk();
+    const opts = baseOpts(ink, false, pc);
+    opts.scales.y.beginAtZero = false;
+    opts.plugins.legend = {display:true, position:'bottom', labels:{color:ink.text2, boxWidth:10, boxHeight:10, font:{size:11}}};
+    const pr = d.series.dates.length > 31 ? 0 : 3;
+    chart(id, {type:'line', data:{labels: d.series.dates.map(shortDate), datasets:[
+      {label: a.label, data: a.data, borderColor: ink.text3, pointBackgroundColor: ink.text3, backgroundColor:'transparent', borderWidth:2, pointRadius: pr, tension:.25, spanGaps:true},
+      {label: b.label, data: b.data, borderColor: ink.accent, pointBackgroundColor: ink.accent, backgroundColor:'transparent', borderWidth:2, pointRadius: pr, tension:.25, spanGaps:true}]},
+      options: opts});
   }
 
   function shares(el, d, key){
@@ -482,6 +587,29 @@ window.GlobalView = (function(){
       barTotal('gvPpcChart', d, d.series.ppc_usd, usd, 'PPC');
       lineTotal('gvTacosChart', d, d.series.tacos, pc, 'TACoS');
     }
+    if(SHOW_FIN && $('gvCmChart')){
+      const regionLbl = d.groups.map(g => g.flag + ' ' + g.label);
+      if(one){
+        $('gvCmTitle').textContent = 'Contribution margin by region (USD)';
+        $('gvGmTitle').textContent = 'Gross margin by region (USD)';
+        hbars('gvCmChart', regionLbl, d.groups.map(g => g.cm_usd), usd, 'CM', d.groups.map(g => color(g.code)));
+        hbars('gvGmChart', regionLbl, d.groups.map(g => g.gm_usd), usd, 'GM', d.groups.map(g => color(g.code)));
+        $('gvMarginTrendTitle').textContent = 'CM% vs GM%, all regions';
+        pairBars('gvMarginTrendChart', ['All regions'], {label:'CM%', data:[d.totals.cm_pct]},
+                 {label:'GM%', data:[d.totals.gm_pct]}, true);
+      } else {
+        $('gvCmTitle').textContent = 'Daily contribution margin by region (USD)';
+        $('gvGmTitle').textContent = 'Daily gross margin by region (USD)';
+        stackedByDay('gvCmChart', d, 'cm_usd', usd);
+        stackedByDay('gvGmChart', d, 'gm_usd', usd);
+        $('gvMarginTrendTitle').textContent = 'Daily CM% vs GM%, all regions';
+        pairLines('gvMarginTrendChart', d, {label:'CM%', data: d.series.cm_pct}, {label:'GM%', data: d.series.gm_pct});
+      }
+      pairBars('gvMarginRegionChart', regionLbl, {label:'CM%', data: d.groups.map(g => g.cm_pct)},
+               {label:'GM%', data: d.groups.map(g => g.gm_pct)}, true);
+      hbars('gvGmUnitChart', regionLbl, d.groups.map(g => g.gm_per_unit_usd), usd2, 'GM per unit',
+            d.groups.map(g => color(g.code)));
+    }
     shares('gvShareRev', d, 'share_revenue');
     shares('gvShareUnits', d, 'share_units');
     table(d);
@@ -584,12 +712,41 @@ window.GlobalView = (function(){
     opts.plugins.tooltip.callbacks.footer = items => 'Total: ' + usd(items.reduce((a,i) => a + (i.parsed.x || 0), 0));
     opts.plugins.tooltip.filter = i => i.parsed.x > 0;
     opts.plugins.tooltip.itemSort = (a,b) => b.parsed.x - a.parsed.x;
+    plSmallMultiples(top);
     chart('gvPlChart', {type:'bar', data:{
       labels: top.map(l => l.name.length > 34 ? l.name.slice(0, 33) + '…' : l.name),
       datasets: gs.map(g => ({label: g.flag + ' ' + g.label,
         data: top.map(l => l.rev_by_group[g.code] || 0), backgroundColor: color(g.code),
         borderColor: ink.surface, borderWidth: {right:1, left:0, top:0, bottom:0}, maxBarThickness: 18}))
     }, options: opts});
+  }
+
+  function plSmallMultiples(top){
+    const ink = themeInk();
+    const labels = top.map(l => l.name.length > 30 ? l.name.slice(0, 29) + '…' : l.name);
+    document.querySelectorAll('#globalView .pl-box').forEach(b => b.style.height = Math.max(160, top.length * 24 + 70) + 'px');
+    // Units, stacked by region
+    const gs = last ? last.groups : [];
+    const opts = baseOpts(ink, true, n0);
+    opts.indexAxis = 'y';
+    opts.interaction = {mode:'index', axis:'y', intersect:false};
+    opts.scales = {
+      x:{stacked:true, beginAtZero:true, grid:{color:'rgba(128,128,128,0.10)'}, border:{display:false},
+         ticks:{color:ink.text3, font:{size:10}, maxTicksLimit:5, callback: v => n0(v)}},
+      y:{stacked:true, grid:{display:false}, ticks:{color:ink.text2, font:{size:11}}}};
+    opts.plugins.tooltip.callbacks.label = c => ' ' + c.dataset.label + ': ' + n0(c.parsed.x);
+    opts.plugins.tooltip.callbacks.footer = items => 'Total: ' + n0(items.reduce((a,i) => a + (i.parsed.x || 0), 0));
+    opts.plugins.tooltip.filter = i => i.parsed.x > 0;
+    opts.plugins.tooltip.itemSort = (a,b) => b.parsed.x - a.parsed.x;
+    chart('gvPlUnitsChart', {type:'bar', data:{labels, datasets: gs.map(g => ({label: g.flag + ' ' + g.label,
+      data: top.map(l => (l.units_by_group || {})[g.code] || 0), backgroundColor: color(g.code),
+      borderColor: ink.surface, borderWidth: {right:1, left:0, top:0, bottom:0}, maxBarThickness: 16}))}, options: opts});
+    hbars('gvPlTacosChart', labels, top.map(l => l.tacos), pc, 'TACoS');
+    if(SHOW_FIN && $('gvPlGmChart')){
+      hbars('gvPlGmChart', labels, top.map(l => l.gm_usd), usd, 'Gross margin');
+      pairBars('gvPlMarginChart', labels, {label:'CM%', data: top.map(l => l.cm_pct)},
+               {label:'GM%', data: top.map(l => l.gm_pct)}, true);
+    }
   }
 
   function plRender(){

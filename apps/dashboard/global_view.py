@@ -105,8 +105,9 @@ def _ratios(t: dict, show_financials: bool) -> dict:
         t['gm_usd'] = t['cm_usd'] - t['ppc_usd']
         t['cm_pct'] = _pct(t['cm_usd'], rev_net)
         t['gm_pct'] = _pct(t['gm_usd'], rev_net)
+        t['gm_per_unit_usd'] = round(t['gm_usd'] / t['units'], 2) if t['units'] else None
     else:
-        t['cm_usd'] = t['gm_usd'] = t['cm_pct'] = t['gm_pct'] = None
+        t['cm_usd'] = t['gm_usd'] = t['cm_pct'] = t['gm_pct'] = t['gm_per_unit_usd'] = None
     for k, v in list(t.items()):
         if isinstance(v, float) and k.endswith('_usd'):
             t[k] = round(v, 2)
@@ -270,6 +271,19 @@ def build_global(allowed, rng: str = 'today', *, historical: bool = False,
                             for x in dates],
     }
     series['tacos'] = [_pct(p, r) for p, r in zip(series['ppc_usd'], series['revenue_net_usd'])]
+    series['revenue_usd'] = [round(sum(by_day[x][gc]['revenue_usd'] for gc in gcodes), 2)
+                             for x in dates]
+    series['units'] = [sum(by_day[x][gc]['units'] for gc in gcodes) for x in dates]
+    if show_financials:
+        for gc in gcodes:
+            cm = [by_day[x][gc]['cm_usd'] for x in dates]
+            ppc = [by_day[x][gc]['ppc_usd'] for x in dates]
+            series['groups'][gc]['cm_usd'] = [round(v, 2) for v in cm]
+            series['groups'][gc]['gm_usd'] = [round(c - p, 2) for c, p in zip(cm, ppc)]
+        series['cm_usd'] = [round(sum(by_day[x][gc]['cm_usd'] for gc in gcodes), 2) for x in dates]
+        series['gm_usd'] = [round(c - p, 2) for c, p in zip(series['cm_usd'], series['ppc_usd'])]
+        series['cm_pct'] = [_pct(c, r) for c, r in zip(series['cm_usd'], series['revenue_net_usd'])]
+        series['gm_pct'] = [_pct(g, r) for g, r in zip(series['gm_usd'], series['revenue_net_usd'])]
 
     from .models import DailyMetric
     first_row = (DailyMetric.objects.filter(marketplace__in=mps)

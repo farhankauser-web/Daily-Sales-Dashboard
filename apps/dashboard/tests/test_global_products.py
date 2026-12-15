@@ -75,6 +75,7 @@ class ProductLineTests(TestCase):
         self.assertAlmostEqual(d['ppc_total_usd'], 122.0, places=2)
         self.assertAlmostEqual(d['ppc_unattributed_usd'], 122 - 115, places=2)
         self.assertAlmostEqual(bt['gm_usd'], bt['cm_usd'] - 60, places=2)
+        self.assertAlmostEqual(bt['gm_per_unit_usd'], round((bt['cm_usd'] - 60) / 17, 2), places=2)
 
     def test_types_unmapped_and_financials(self):
         d = self.build(show_financials=False)
