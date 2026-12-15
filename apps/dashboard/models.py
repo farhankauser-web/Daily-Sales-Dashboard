@@ -1983,6 +1983,36 @@ class MonthlyFXRate(models.Model):
         return f'{self.currency}→USD {self.month:%Y-%m} = {self.rate_to_usd}'
 
 
+class DailyFXRate(models.Model):
+    """
+    One day's reference rate for converting a currency into USD, for the
+    Global (all-countries) reporting view. Filled by `sync_fx_rates` from the
+    European Central Bank's free daily reference rates (published ~16:00 CET
+    on TARGET business days; none on weekends/holidays — the last published
+    rate carries forward). AED and SAR are pegged to USD and are not stored.
+
+    Separate from MonthlyFXRate on purpose: that one is the accountant's
+    month-end close rate and drives the consolidated P&L; this one is an
+    operating view and is never typed in by hand.
+
+    rate_to_usd: multiply a native-currency amount by this to get USD.
+    """
+    date        = models.DateField()
+    currency    = models.CharField(max_length=4)
+    rate_to_usd = models.DecimalField(max_digits=14, decimal_places=8)
+    source      = models.CharField(max_length=8, default='ecb')
+    fetched_at  = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table        = 'ix_daily_fx_rates'
+        unique_together = [['date', 'currency']]
+        ordering        = ['-date', 'currency']
+        indexes         = [models.Index(fields=['currency', 'date'], name='ix_dfx_ccy_date_idx')]
+
+    def __str__(self):
+        return f'{self.currency}→USD {self.date} = {self.rate_to_usd}'
+
+
 class AmazonPayout(models.Model):
     """
     One Amazon disbursement (a 'Transfer' row in the Unified Transaction

@@ -13,6 +13,7 @@ app_name = 'dashboard'
 urlpatterns = [
     path('',                     views.index,              name='index'),
     path('historical/',          views.historical,         name='historical'),
+    path('api/global/',          views.api_global,         name='api_global'),
     path('cogs/',                views.cogs,               name='cogs'),
     path('cogs/fba-template/',   views.fba_rates_template_xlsx, name='fba_template'),
     path('cogs/missing/',        views.cogs_missing_csv,   name='cogs_missing_csv'),

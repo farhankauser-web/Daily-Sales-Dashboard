@@ -909,13 +909,15 @@ document.querySelectorAll('.nav-section').forEach(sec => {
   const KEY='ix_region';
   document.addEventListener('click', function(e){
     const b = e.target.closest && e.target.closest('.mp-btn[data-mp]');
-    if(b) localStorage.setItem(KEY, b.getAttribute('data-mp'));
+    // Global is an opt-in view, never the remembered default region.
+    if(b && b.getAttribute('data-mp') !== 'global') localStorage.setItem(KEY, b.getAttribute('data-mp'));
   }, true);
   const saved = localStorage.getItem(KEY);
   if(saved){
     setTimeout(function(){                       // after the page's own init runs
       const active = document.querySelector('.mp-btn.active[data-mp]');
       if(active && active.getAttribute('data-mp') === saved) return;   // already on it
+      if(active && active.getAttribute('data-mp') === 'global') return; // opened Global on purpose
       const btns = document.querySelectorAll('.mp-btn[data-mp]');
       for(const b of btns){ if(b.getAttribute('data-mp')===saved){ b.click(); break; } }
     }, 0);

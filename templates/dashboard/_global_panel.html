@@ -1,0 +1,483 @@
+{% comment %}
+  Global view: all allowed countries in USD. Included by the Daily Dashboard
+  and the Historical page; data from dashboard:api_global.
+  Context: show_financials. JS API: GlobalView.load({range, start, end, historical}).
+{% endcomment %}
+<style>
+.gv-root{
+  --s-usa:#257de0; --s-ca:#f47230; --s-uk:#00b894; --s-eu:#f2a600; --s-ae:#ee7fac; --s-sa:#008a17;
+}
+:root[data-theme="dark"] .gv-root{
+  --s-usa:#338ced; --s-ca:#e76624; --s-uk:#00a888; --s-eu:#d28e05; --s-ae:#e24d8b; --s-sa:#0aac23;
+}
+.gv-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.gv-scope{font-size:11.5px;color:var(--text2)}
+.gv-scope b{color:var(--text)}
+.gv-fx{display:flex;gap:6px;flex-wrap:wrap}
+.gv-fx span{font-size:10.5px;font-family:'DM Mono',monospace;background:var(--bg2);border:1px solid var(--border);
+  border-radius:10px;padding:2px 8px;color:var(--text2);white-space:nowrap}
+.gv-fx span.stale{background:var(--warn-weak);color:var(--warn-ink);border-color:#FCDBA0}
+.gv-fx span.missing{background:var(--crit-weak);color:var(--crit-ink)}
+.gv-warn{font-size:11.5px;color:var(--warn-ink);background:var(--warn-weak);border:1px solid #FCDBA0;
+  border-radius:6px;padding:7px 12px;margin-bottom:12px;display:none}
+.gv-delta{font-size:10.5px;font-weight:600;margin-left:4px}
+.gv-delta.up{color:var(--green)} .gv-delta.down{color:var(--red)} .gv-delta.flat{color:var(--text3)}
+.gv-grid2{display:grid;grid-template-columns:2fr 1fr;gap:14px;margin-bottom:14px}
+.gv-grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:16px}
+@media (max-width:1100px){.gv-grid2,.gv-grid3{grid-template-columns:1fr}}
+.gv-chart{position:relative;height:330px}
+.gv-chart.sm{height:190px}
+.gv-share{display:flex;flex-direction:column;gap:9px;padding:4px 2px}
+.gv-share-row{display:grid;grid-template-columns:92px 1fr 56px;align-items:center;gap:8px;font-size:12px;color:var(--text)}
+.gv-share-row .lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gv-share-row .trk{height:10px;background:var(--bg3);border-radius:5px;overflow:hidden;display:flex}
+.gv-share-row .trk i{display:block;height:100%;border-radius:5px}
+.gv-share-row .val{text-align:right;font-family:'DM Mono',monospace;font-size:11.5px;color:var(--text2)}
+.gv-share-sub{font-size:10.5px;color:var(--text3);margin:2px 0 4px}
+.gv-tbl-wrap{overflow:auto;border:1px solid var(--border);border-radius:8px;background:var(--bg2)}
+.gv-tbl{width:100%;border-collapse:collapse;font-size:12px}
+.gv-tbl th{position:sticky;top:0;background:var(--bg);font-size:11px;font-weight:600;color:var(--text2);
+  padding:8px 8px;text-align:right;white-space:nowrap;border-bottom:2px solid var(--border)}
+.gv-tbl th:first-child,.gv-tbl td:first-child{text-align:left}
+.gv-tbl td{padding:7px 8px;text-align:right;border-bottom:1px solid var(--bg3);white-space:nowrap;
+  font-family:'DM Mono',monospace;font-size:11.5px;color:var(--text)}
+.gv-tbl td:first-child{font-family:inherit;font-size:12px}
+.gv-tbl tr.sub td{background:var(--surface2);font-weight:600}
+.gv-tbl tr.member td:first-child{padding-left:26px;color:var(--text2)}
+.gv-tbl tr.tot td{background:var(--bg);font-weight:700;border-top:2px solid var(--border);border-bottom:none}
+.gv-tbl .dim{color:var(--text3)}
+.gv-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:middle}
+.gv-note{font-size:10.5px;color:var(--text3);margin-top:8px;line-height:1.5}
+</style>
+
+<div class="gv-root" id="globalView" style="display:none">
+  <div class="gv-head">
+    <div class="gv-scope" id="gvScope">🌐 Global · loading…</div>
+    <div class="gv-fx" id="gvFx"></div>
+  </div>
+  <div class="gv-warn" id="gvWarn"></div>
+
+  <div class="kpi-grid" style="margin-bottom:16px">
+    <div class="kpi-card blue">
+      <div class="kpi-label">Revenue (USD)</div>
+      <div class="kpi-val" id="gv-rev">–</div>
+      <div class="kpi-sub">ex-VAT <span id="gv-rev-net">–</span><span id="gv-rev-d"></span></div>
+    </div>
+    <div class="kpi-card navy">
+      <div class="kpi-label">Units Sold</div>
+      <div class="kpi-val" id="gv-units">–</div>
+      <div class="kpi-sub">Orders <span id="gv-orders">–</span><span id="gv-units-d"></span></div>
+    </div>
+    <div class="kpi-card gold">
+      <div class="kpi-label">PPC Spend (USD)</div>
+      <div class="kpi-val" id="gv-ppc">–</div>
+      <div class="kpi-sub">TACoS <span id="gv-tacos">–</span><span id="gv-tacos-d"></span></div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">ACoS</div>
+      <div class="kpi-val" id="gv-acos">–</div>
+      <div class="kpi-sub">Ad sales <span id="gv-ppc-sales">–</span></div>
+    </div>
+    {% if show_financials %}
+    <div class="kpi-card">
+      <div class="kpi-label">Contribution Margin</div>
+      <div class="kpi-val" id="gv-cm">–</div>
+      <div class="kpi-sub"><span id="gv-cm-pct">–</span> CM%<span id="gv-cm-d"></span></div>
+    </div>
+    <div class="kpi-card green">
+      <div class="kpi-label">Gross Margin (after PPC)</div>
+      <div class="kpi-val" id="gv-gm">–</div>
+      <div class="kpi-sub"><span id="gv-gm-pct">–</span> GM%</div>
+    </div>
+    {% else %}
+    <div class="kpi-card">
+      <div class="kpi-label">Avg Selling Price</div>
+      <div class="kpi-val" id="gv-asp">–</div>
+      <div class="kpi-sub">Revenue ÷ units</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Countries</div>
+      <div class="kpi-val" id="gv-ncty">–</div>
+      <div class="kpi-sub">with sales this period</div>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="gv-grid2">
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title" id="gvRevTitle">Revenue by region (USD)</div>
+        <span class="badge badge-blue" id="gvRangeBadge">–</span>
+      </div>
+      <div class="card-body" style="padding:12px"><div class="gv-chart"><canvas id="gvRevChart"></canvas></div></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">Share of revenue &amp; units</div></div>
+      <div class="card-body" style="padding:12px 16px">
+        <div class="gv-share-sub">Revenue (USD)</div>
+        <div class="gv-share" id="gvShareRev"></div>
+        <div class="gv-share-sub" style="margin-top:12px">Units</div>
+        <div class="gv-share" id="gvShareUnits"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="gv-grid3">
+    <div class="card">
+      <div class="card-header"><div class="card-title" id="gvUnitsTitle">Units by region</div></div>
+      <div class="card-body" style="padding:12px"><div class="gv-chart sm"><canvas id="gvUnitsChart"></canvas></div></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title" id="gvPpcTitle">PPC spend (USD)</div></div>
+      <div class="card-body" style="padding:12px"><div class="gv-chart sm"><canvas id="gvPpcChart"></canvas></div></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title" id="gvTacosTitle">TACoS</div></div>
+      <div class="card-body" style="padding:12px"><div class="gv-chart sm"><canvas id="gvTacosChart"></canvas></div></div>
+    </div>
+  </div>
+
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+    <div class="section-title">Country breakdown <span style="font-size:11px;font-weight:400;color:var(--text3);margin-left:6px">native currency → USD at the ECB daily rate</span></div>
+    <button class="btn btn-secondary btn-sm" onclick="GlobalView.exportCsv()">↓ CSV</button>
+  </div>
+  <div class="gv-tbl-wrap">
+    <table class="gv-tbl" id="gvTable">
+      <thead><tr id="gvTHead"></tr></thead>
+      <tbody id="gvTBody"><tr><td colspan="16" style="text-align:center;padding:28px;color:var(--text3)">Loading…</td></tr></tbody>
+    </table>
+  </div>
+  <div class="gv-note">
+    Each day's money is converted at that day's European Central Bank reference rate (weekends and holidays use the
+    last published rate, so today uses yesterday's until ECB publishes around 16:00 CET). AED and SAR use their USD pegs
+    (3.6725 and 3.75). Units and orders are simple sums. TACoS, ACoS, CM% and GM% are recomputed from the USD totals and
+    divide by revenue ex-VAT. Each country's period follows its own local calendar. Walmart is not included yet.
+    Only the countries you have access to are included.
+  </div>
+</div>
+
+<script>
+window.GlobalView = (function(){
+  const API = "{% url 'dashboard:api_global' %}";
+  const SHOW_FIN = {{ show_financials|yesno:"true,false" }};
+  const charts = {};
+  let last = null, reqSeq = 0;
+
+  const $ = id => document.getElementById(id);
+  const usd = v => (v === null || v === undefined) ? '–'
+      : (v < 0 ? '-$' : '$') + Math.abs(Number(v)).toLocaleString('en-US', {maximumFractionDigits:0});
+  const usd2 = v => (v === null || v === undefined) ? '–'
+      : '$' + Number(v).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const n0 = v => (v === null || v === undefined) ? '–' : Number(v).toLocaleString('en-US');
+  const pc = v => (v === null || v === undefined) ? '–' : Number(v).toFixed(1) + '%';
+  const SYM = {USD:'$', CAD:'C$', GBP:'£', EUR:'€', AED:'AED ', SAR:'SAR ', SEK:'SEK ', PLN:'PLN '};
+  const native = (v, c) => (SYM[c] || c + ' ') + Math.round(Number(v)).toLocaleString('en-US');
+
+  function color(code){
+    return getComputedStyle($('globalView')).getPropertyValue('--s-' + code).trim() || '#888';
+  }
+  function themeInk(){
+    const cs = getComputedStyle(document.documentElement);
+    return { text2: cs.getPropertyValue('--text2').trim() || '#555',
+             text3: cs.getPropertyValue('--text3').trim() || '#8A8A8A',
+             surface: cs.getPropertyValue('--bg2').trim() || '#fff',
+             border: cs.getPropertyValue('--border').trim() || '#D5D9D9',
+             accent: cs.getPropertyValue('--accent').trim() || '#007185' };
+  }
+  function shortDate(iso){
+    const d = new Date(iso + 'T00:00:00');
+    return d.toLocaleDateString('en-US', {month:'short', day:'numeric'});
+  }
+
+  function delta(el, cur, prev, opts){
+    const node = $(el); if(!node) return;
+    node.className = 'gv-delta'; node.textContent = ''; node.title = '';
+    if(prev === null || prev === undefined || cur === null || cur === undefined) return;
+    let txt, good;
+    if(opts && opts.pp){                       // percentage-point change (TACoS)
+      const d = cur - prev; if(!isFinite(d)) return;
+      txt = (d >= 0 ? '▲ ' : '▼ ') + Math.abs(d).toFixed(1) + 'pp';
+      good = opts.lowerIsBetter ? d < 0 : d > 0;
+      if(Math.abs(d) < 0.05){ node.classList.add('flat'); node.textContent = ' · flat'; return; }
+    } else {
+      if(!prev){ return; }
+      const d = (cur - prev) / Math.abs(prev) * 100;
+      txt = (d >= 0 ? '▲ ' : '▼ ') + Math.abs(d).toFixed(1) + '%';
+      good = d > 0;
+      if(Math.abs(d) < 0.05){ node.classList.add('flat'); node.textContent = ' · flat'; return; }
+    }
+    node.classList.add(good ? 'up' : 'down');
+    node.textContent = ' ' + txt;
+    node.title = 'vs previous period of the same length';
+  }
+
+  function chart(id, cfg){
+    if(charts[id]) charts[id].destroy();
+    charts[id] = new Chart($(id).getContext('2d'), cfg);
+    return charts[id];
+  }
+
+  function baseOpts(ink, stacked, yFmt){
+    return {
+      responsive:true, maintainAspectRatio:false, animation:{duration:250},
+      interaction:{mode:'index', intersect:false},
+      plugins:{
+        legend:{display:false},
+        tooltip:{backgroundColor:ink.surface, borderColor:ink.border, borderWidth:1,
+                 titleColor:ink.text2, bodyColor:ink.text2, footerColor:ink.text2, padding:10,
+                 callbacks:{label: c => ' ' + c.dataset.label + ': ' + yFmt(c.parsed.y ?? c.parsed.x)}}
+      },
+      scales:{
+        x:{stacked, grid:{display:false}, ticks:{color:ink.text3, font:{size:10}, maxTicksLimit:12, autoSkip:true}},
+        y:{stacked, beginAtZero:true, grid:{color:'rgba(128,128,128,0.10)'}, border:{display:false},
+           ticks:{color:ink.text3, font:{size:10}, maxTicksLimit:6, callback: v => yFmt(v)}}
+      }
+    };
+  }
+
+  // Trend charts — one stacked bar per day, a series per region.
+  function stackedByDay(id, d, field, fmt){
+    const ink = themeInk();
+    const ds = d.groups.map(g => ({
+      label: g.flag + ' ' + g.label,
+      data: d.series.groups[g.code][field],
+      backgroundColor: color(g.code), borderColor: ink.surface, borderWidth: {top:1, bottom:0, left:0, right:0},
+      borderRadius: 2, maxBarThickness: 28,
+    }));
+    const opts = baseOpts(ink, true, fmt);
+    opts.plugins.legend = {display:true, position:'bottom',
+      labels:{color:ink.text2, boxWidth:10, boxHeight:10, font:{size:11}}};
+    opts.plugins.tooltip.callbacks.footer = items => 'Total: ' + fmt(items.reduce((a,i) => a + (i.parsed.y || 0), 0));
+    opts.plugins.tooltip.itemSort = (a,b) => b.parsed.y - a.parsed.y;
+    opts.plugins.tooltip.filter = i => i.parsed.y > 0;
+    chart(id, {type:'bar', data:{labels: d.series.dates.map(shortDate), datasets: ds}, options: opts});
+  }
+
+  // Single-day ranges — one bar per region instead of a one-column stack.
+  function barsByRegion(id, d, getter, fmt, label){
+    const ink = themeInk();
+    const gs = d.groups;
+    const opts = baseOpts(ink, false, fmt);
+    opts.indexAxis = 'y';
+    opts.interaction = {mode:'nearest', axis:'y', intersect:false};
+    opts.scales = {
+      x:{beginAtZero:true, grid:{color:'rgba(128,128,128,0.10)'}, border:{display:false},
+         ticks:{color:ink.text3, font:{size:10}, maxTicksLimit:5, callback: v => fmt(v)}},
+      y:{grid:{display:false}, ticks:{color:ink.text2, font:{size:11}}}
+    };
+    opts.plugins.tooltip.callbacks.label = c => ' ' + label + ': ' + fmt(c.parsed.x);
+    chart(id, {type:'bar', data:{
+      labels: gs.map(g => g.flag + ' ' + g.label),
+      datasets:[{label, data: gs.map(getter), backgroundColor: gs.map(g => color(g.code)),
+                 borderRadius: 4, maxBarThickness: 22}]}, options: opts});
+  }
+
+  function lineTotal(id, d, values, fmt, label){
+    const ink = themeInk();
+    const opts = baseOpts(ink, false, fmt);
+    opts.plugins.tooltip.callbacks.label = c => ' ' + label + ': ' + fmt(c.parsed.y);
+    chart(id, {type:'line', data:{labels: d.series.dates.map(shortDate), datasets:[{
+      label, data: values, borderColor: ink.accent, backgroundColor:'transparent', pointBackgroundColor: ink.accent,
+      borderWidth: 2, pointRadius: d.series.dates.length > 31 ? 0 : 3, pointHoverRadius: 5,
+      tension: .25, spanGaps: true }]}, options: opts});
+  }
+
+  function barTotal(id, d, values, fmt, label){
+    const ink = themeInk();
+    const opts = baseOpts(ink, false, fmt);
+    opts.plugins.tooltip.callbacks.label = c => ' ' + label + ': ' + fmt(c.parsed.y);
+    chart(id, {type:'bar', data:{labels: d.series.dates.map(shortDate), datasets:[{
+      label, data: values, backgroundColor: ink.accent, borderRadius: 2, maxBarThickness: 22 }]}, options: opts});
+  }
+
+  function shares(el, d, key){
+    $(el).innerHTML = d.groups.slice().sort((a,b) => (b[key] || 0) - (a[key] || 0)).map(g => `
+      <div class="gv-share-row" title="${g.marketplaces.map(m => m.toUpperCase()).join(' + ')}">
+        <span class="lbl">${g.flag} ${g.label}</span>
+        <span class="trk"><i style="width:${Math.max(0, Math.min(100, g[key] || 0))}%;background:${color(g.code)}"></i></span>
+        <span class="val">${pc(g[key])}</span>
+      </div>`).join('');
+  }
+
+  const COLS = [
+    ['Country',            r => `<span class="gv-dot" style="background:${color(r.group)}"></span>${r.flag} ${r.label}`],
+    ['Revenue (local)',    r => r.currency ? native(r.revenue_native, r.currency) : '<span class="dim">mixed</span>'],
+    ['FX → USD',           r => r.fx || ''],
+    ['Revenue (USD)',      r => usd(r.revenue_usd)],
+    ['Share',              r => pc(r.share_revenue)],
+    ['Units',              r => n0(r.units)],
+    ['Unit share',         r => pc(r.share_units)],
+    ['Orders',             r => n0(r.orders)],
+    ['ASP (USD)',          r => usd2(r.asp_usd)],
+    ['PPC (USD)',          r => usd(r.ppc_usd)],
+    ['TACoS',              r => pc(r.tacos)],
+    ['ACoS',               r => pc(r.acos)],
+    ['CM (USD)',           r => usd(r.cm_usd), true],
+    ['CM%',                r => pc(r.cm_pct), true],
+    ['GM (USD)',           r => usd(r.gm_usd), true],
+    ['GM%',                r => pc(r.gm_pct), true],
+  ].filter(c => SHOW_FIN || !c[2]);
+
+  function fxLabel(d, cur){
+    const f = d.fx.find(x => x.currency === cur);
+    if(!f || cur === 'USD') return cur === 'USD' ? '<span class="dim">—</span>' : '';
+    if(f.source === 'missing') return '<span style="color:var(--red)">no rate</span>';
+    const t = f.source === 'peg' ? 'USD peg' : 'ECB ' + f.as_of;
+    return `<span title="${t}">${f.per_usd} ${cur}/$</span>`;
+  }
+
+  function table(d){
+    $('gvTHead').innerHTML = COLS.map(c => `<th>${c[0]}</th>`).join('');
+    const rows = [];
+    for(const g of d.groups){
+      const members = d.countries.filter(c => c.group === g.code)
+                                 .sort((a,b) => b.revenue_usd - a.revenue_usd);
+      if(members.length > 1){
+        const cur = [...new Set(members.map(m => m.currency))];
+        rows.push({cls:'sub', r: Object.assign({}, g, {
+          group: g.code, currency: cur.length === 1 ? cur[0] : null,
+          revenue_native: members.reduce((a,m) => a + m.revenue_native, 0),
+          label: g.label + ' total', fx: cur.length === 1 ? fxLabel(d, cur[0]) : ''})});
+        members.forEach(m => rows.push({cls:'member', r: Object.assign({}, m, {fx: fxLabel(d, m.currency)})}));
+      } else {
+        members.forEach(m => rows.push({cls:'', r: Object.assign({}, m, {fx: fxLabel(d, m.currency)})}));
+      }
+    }
+    const t = d.totals;
+    rows.push({cls:'tot', r: Object.assign({}, t, {flag:'🌐', label:'Global', group:'', currency:null,
+               share_revenue: t.revenue_usd ? 100 : null, share_units: t.units ? 100 : null, fx:''})});
+    $('gvTBody').innerHTML = rows.map(({cls, r}) => {
+      const tds = COLS.map((c, i) => {
+        if(i === 0 && cls === 'tot') return `<td>🌐 Global</td>`;
+        if(i === 1 && cls === 'tot') return `<td class="dim">—</td>`;
+        return `<td>${c[1](r)}</td>`;
+      }).join('');
+      const muted = (cls !== 'tot' && cls !== 'sub' && !r.has_data) ? ' style="opacity:.55" title="No data for this period"' : '';
+      return `<tr class="${cls}"${muted}>${tds}</tr>`;
+    }).join('');
+  }
+
+  function render(d){
+    last = d;
+    const t = d.totals, p = d.previous ? d.previous.totals : null;
+    // Today / Yesterday can straddle two calendar dates (each country is on its
+    // own local day), so they are always drawn per region, not per day.
+    const one = d.series.dates.length === 1 || d.range === 'today' || d.range === 'yesterday';
+    const labels = {today:'Today', yesterday:'Yesterday', mtd:'MTD', '7d':'7 Days', '30d':'30 Days',
+                    '90d':'90 Days', ytd:'YTD', custom:'Custom'};
+    const span = d.start === d.end ? shortDate(d.start) : shortDate(d.start) + ' – ' + shortDate(d.end);
+    $('gvRangeBadge').textContent = (labels[d.range] || d.range) + (one && d.range !== 'custom' ? '' : ' · ' + span);
+    $('gvScope').innerHTML = `🌐 <b>Global</b> · ${d.countries.filter(c => c.has_data).length} of ${d.countries.length} countries with data · `
+      + d.countries.map(c => c.flag).join(' ')
+      + (d.previous ? ` · <span title="Change badges compare with ${d.previous.start} – ${d.previous.end}">vs previous ${shortDate(d.previous.start)} – ${shortDate(d.previous.end)}</span>` : '');
+
+    $('gvFx').innerHTML = d.fx.filter(f => f.currency !== 'USD').map(f => {
+      const cls = f.source === 'missing' ? 'missing' : (f.stale ? 'stale' : '');
+      const txt = f.source === 'missing' ? `${f.currency}: no rate`
+        : `1 ${f.currency} = $${Number(f.rate).toFixed(4)}`;
+      const tip = f.source === 'peg' ? 'Fixed USD peg' : (f.as_of ? 'ECB reference rate of ' + f.as_of : '');
+      return `<span class="${cls}" title="${tip}">${txt}</span>`;
+    }).join('');
+
+    const w = $('gvWarn');
+    if(d.warnings && d.warnings.length){ w.innerHTML = '⚠ ' + d.warnings.join('<br>⚠ '); w.style.display = 'block'; }
+    else { w.style.display = 'none'; }
+
+    $('gv-rev').textContent = usd(t.revenue_usd);
+    $('gv-rev-net').textContent = usd(t.revenue_net_usd);
+    $('gv-units').textContent = n0(t.units);
+    $('gv-orders').textContent = n0(t.orders);
+    $('gv-ppc').textContent = usd(t.ppc_usd);
+    $('gv-tacos').textContent = pc(t.tacos);
+    $('gv-acos').textContent = pc(t.acos);
+    $('gv-ppc-sales').textContent = usd(t.ppc_sales_usd);
+    delta('gv-rev-d', t.revenue_usd, p && p.revenue_usd);
+    delta('gv-units-d', t.units, p && p.units);
+    delta('gv-tacos-d', t.tacos, p && p.tacos, {pp:true, lowerIsBetter:true});
+    if(SHOW_FIN){
+      $('gv-cm').textContent = usd(t.cm_usd);
+      $('gv-cm-pct').textContent = pc(t.cm_pct);
+      $('gv-gm').textContent = usd(t.gm_usd);
+      $('gv-gm-pct').textContent = pc(t.gm_pct);
+      delta('gv-cm-d', t.cm_usd, p && p.cm_usd);
+    } else {
+      $('gv-asp').textContent = usd2(t.asp_usd);
+      $('gv-ncty').textContent = d.countries.filter(c => c.units > 0).length;
+    }
+
+    if(one){
+      $('gvRevTitle').textContent = 'Revenue by region (USD)';
+      $('gvUnitsTitle').textContent = 'Units by region';
+      $('gvPpcTitle').textContent = 'PPC spend by region (USD)';
+      $('gvTacosTitle').textContent = 'TACoS by region';
+      barsByRegion('gvRevChart', d, g => g.revenue_usd, usd, 'Revenue');
+      barsByRegion('gvUnitsChart', d, g => g.units, n0, 'Units');
+      barsByRegion('gvPpcChart', d, g => g.ppc_usd, usd, 'PPC');
+      barsByRegion('gvTacosChart', d, g => g.tacos, pc, 'TACoS');
+    } else {
+      $('gvRevTitle').textContent = 'Daily revenue by region (USD)';
+      $('gvUnitsTitle').textContent = 'Daily units by region';
+      $('gvPpcTitle').textContent = 'Daily PPC spend, all regions (USD)';
+      $('gvTacosTitle').textContent = 'Daily TACoS, all regions';
+      stackedByDay('gvRevChart', d, 'revenue_usd', usd);
+      stackedByDay('gvUnitsChart', d, 'units', n0);
+      barTotal('gvPpcChart', d, d.series.ppc_usd, usd, 'PPC');
+      lineTotal('gvTacosChart', d, d.series.tacos, pc, 'TACoS');
+    }
+    shares('gvShareRev', d, 'share_revenue');
+    shares('gvShareUnits', d, 'share_units');
+    table(d);
+  }
+
+  async function load(o){
+    o = o || {};
+    const seq = ++reqSeq;
+    const q = new URLSearchParams({range: o.range || 'today'});
+    if(o.historical) q.set('view', 'historical');
+    if(o.range === 'custom' && o.start && o.end){ q.set('start', o.start); q.set('end', o.end); }
+    $('gvScope').innerHTML = '🌐 Global · <span class="spin">⟳</span> loading…';
+    try{
+      const res = await fetch(API + '?' + q.toString(), {headers:{'Accept':'application/json'}});
+      const d = await res.json();
+      if(seq !== reqSeq) return;                 // a newer request superseded this one
+      if(!res.ok || d.error) throw new Error(d.error || res.statusText);
+      render(d);
+    }catch(e){
+      if(seq !== reqSeq) return;
+      $('gvScope').textContent = '🌐 Global · failed to load';
+      const w = $('gvWarn'); w.textContent = '⚠ ' + e.message; w.style.display = 'block';
+    }
+  }
+
+  function exportCsv(){
+    if(!last) return;
+    const hdr = ['Country','Marketplace','Currency','Revenue (local)','FX rate to USD','FX as of','Revenue USD',
+                 'Revenue ex-VAT USD','Revenue share %','Units','Unit share %','Orders','ASP USD','PPC USD',
+                 'Ad sales USD','TACoS %','ACoS %'].concat(SHOW_FIN ? ['CM USD','CM %','GM USD','GM %'] : []);
+    const fx = Object.fromEntries(last.fx.map(f => [f.currency, f]));
+    const line = r => [r.label, r.mp, r.currency, r.revenue_native, fx[r.currency] ? fx[r.currency].rate : '',
+      fx[r.currency] ? (fx[r.currency].as_of || fx[r.currency].source) : '', r.revenue_usd, r.revenue_net_usd,
+      r.share_revenue, r.units, r.share_units, r.orders, r.asp_usd, r.ppc_usd, r.ppc_sales_usd, r.tacos, r.acos]
+      .concat(SHOW_FIN ? [r.cm_usd, r.cm_pct, r.gm_usd, r.gm_pct] : []);
+    const t = last.totals;
+    const rows = [hdr].concat(last.countries.map(line))
+      .concat([line(Object.assign({}, t, {label:'Global', mp:'', currency:'USD', revenue_native:'',
+                                          share_revenue:100, share_units:100}))]);
+    const csv = rows.map(r => r.map(v => {
+      v = (v === null || v === undefined) ? '' : String(v);
+      return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+    }).join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}));
+    a.download = `global_${last.range}_${last.start}_${last.end}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  // Re-draw in the new palette when the theme toggles.
+  new MutationObserver(() => { if(last && $('globalView').style.display !== 'none') render(last); })
+    .observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
+
+  return {load, exportCsv, render, get data(){ return last; }};
+})();
+</script>
