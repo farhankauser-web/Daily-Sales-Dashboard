@@ -38,14 +38,12 @@ def settlement_owner(rows: list[dict]) -> str | None:
     return counts.most_common(1)[0][0] if counts else None
 
 
-def write_sku_fee_actuals(marketplace: str, audit, rows: list[dict]) -> int:
-    """Per-(sku, posted date) FBA fulfilment fee from one settlement, upserted
-    into SkuFeeActual. Returns the number of (sku, date) aggregates."""
-    from django.db import transaction
-
+def fee_aggregates(rows: list[dict]) -> dict:
+    """{(sku, posted date): {'units', 'fba_fee_total'}} for one settlement.
+    Small: callers that handle many settlements keep THIS, not the rows (the
+    Pulse server has under 1 GB of RAM; a USA settlement is tens of thousands
+    of rows)."""
     from apps.amazon_api.services import SPAPIClient
-    from apps.dashboard.models import SkuFeeActual
-
     agg: dict = defaultdict(lambda: {'units': 0, 'fba_fee_total': 0.0})
     for fr in SPAPIClient.extract_fba_fee_rows(rows):
         posted = SPAPIClient.parse_settlement_date(fr['posted_date'])
@@ -54,6 +52,20 @@ def write_sku_fee_actuals(marketplace: str, audit, rows: list[dict]) -> int:
         a = agg[(fr['sku'], posted)]
         a['units'] += fr['units']
         a['fba_fee_total'] += fr['fba_fee_total']
+    return dict(agg)
+
+
+def write_sku_fee_actuals(marketplace: str, audit, rows: list[dict]) -> int:
+    """Per-(sku, posted date) FBA fulfilment fee from one settlement, upserted
+    into SkuFeeActual. Returns the number of (sku, date) aggregates."""
+    return write_fee_aggregates(marketplace, audit, fee_aggregates(rows))
+
+
+def write_fee_aggregates(marketplace: str, audit, agg: dict) -> int:
+    from django.db import transaction
+
+    from apps.dashboard.models import SkuFeeActual
+
     with transaction.atomic():
         for (sku, posted), v in agg.items():
             units = v['units']

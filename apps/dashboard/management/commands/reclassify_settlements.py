@@ -21,6 +21,7 @@ is listed and left untouched, and so are the months that need it.
 """
 from __future__ import annotations
 
+import gc
 import time
 from collections import Counter
 from datetime import date, timedelta
@@ -49,8 +50,9 @@ class Command(BaseCommand):
     def handle(self, marketplace, apply, sleep, **_):
         from apps.amazon_api.models import AmazonAPIConfig
         from apps.amazon_api.services import SPAPIClient
-        from apps.amazon_api.settlements import (settlement_owner,
-                                                 write_sku_fee_actuals)
+        from apps.amazon_api.settlements import (fee_aggregates,
+                                                 settlement_owner,
+                                                 write_fee_aggregates)
         from apps.dashboard.models import SettlementReport, SkuFeeActual
 
         mp = marketplace.lower()
@@ -75,7 +77,12 @@ class Command(BaseCommand):
             if owner and owner != mp:
                 foreign.append((rep, owner))
             else:
-                own.append((rep, rows))
+                # keep the small fee totals, never the rows: the server has
+                # under 1 GB of RAM and holding every USA settlement's rows
+                # got this command OOM-killed (14 Dec 2026)
+                own.append((rep, fee_aggregates(rows)))
+            del rows
+            gc.collect()
 
         by_owner = Counter(o for _r, o in foreign)
         self.stdout.write(f'  own: {len(own)}   foreign: {len(foreign)} '
@@ -111,13 +118,13 @@ class Command(BaseCommand):
             rep.save(update_fields=['status', 'fee_rows', 'error_message',
                                     'synced_at'])
         rewritten = 0
-        for rep, rows in own:                     # restore overwritten fee rows
-            rewritten += write_sku_fee_actuals(mp, rep, rows)
+        for rep, agg in own:                      # restore overwritten fee rows
+            rewritten += write_fee_aggregates(mp, rep, agg)
         self.stdout.write(f'  marked {len(foreign)} foreign, deleted {deleted} '
                           f'fee rows, rewrote {rewritten} from own settlements')
 
         own_months = set()
-        for rep, _rows in own:
+        for rep, _agg in own:
             if rep.start_date and rep.end_date:
                 own_months |= _months(rep.start_date, rep.end_date)
         for m in sorted(months):
