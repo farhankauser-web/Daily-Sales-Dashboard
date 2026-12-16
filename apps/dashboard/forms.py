@@ -54,6 +54,16 @@ class COGSEntryForm(forms.ModelForm):
             'notes':         forms.Textarea(attrs={'class': 'form-control', 'rows': 2}),
         }
 
+    def clean_product(self):
+        from .cogs_source import cogs_marketplace
+        p = self.cleaned_data.get('product')
+        if p is not None and cogs_marketplace(p.marketplace) != p.marketplace:
+            src = cogs_marketplace(p.marketplace).upper()
+            raise forms.ValidationError(
+                f'{p.marketplace.upper()} sells from {src} stock and is costed from '
+                f'{src} COGS — enter this cost on the {src} product instead.')
+        return p
+
 
 class MonthlyTargetForm(forms.ModelForm):
     class Meta:

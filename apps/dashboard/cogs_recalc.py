@@ -37,13 +37,11 @@ def month_cogs_unit_map(marketplace: str, month: date_cls) -> dict[str, float]:
     month-with-fallback convention as sync.py (_lookup_cogs_with_fallback):
     the COGSEntry with the latest month <= target month wins.
     """
-    from .models import COGSEntry
+    from .cogs_source import cogs_entries
     month_start = month.replace(day=1)
     out: dict[str, tuple[date_cls, float]] = {}
-    for c in (COGSEntry.objects
-              .filter(product__marketplace=marketplace,
-                      month__lte=month_start)
-              .select_related('product')):
+    # Canada prices with USA COGS, FR/IT/ES/NL with DE COGS (cogs_source).
+    for c in cogs_entries(marketplace, month__lte=month_start):
         sku = (c.product.sku or '').upper() if c.product else ''
         if not sku:
             continue

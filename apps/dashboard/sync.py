@@ -114,11 +114,9 @@ def _load_cogs_index(marketplace: str, start_month: date_cls, end_month: date_cl
 
     cogs_by_month_sku  = defaultdict(dict)
     cogs_by_month_asin = defaultdict(dict)
-    for c in COGSEntry.objects.filter(
-        product__marketplace=marketplace,
-        month__gte=fb_start,
-        month__lte=end_month,
-    ).select_related('product'):
+    from .cogs_source import cogs_entries
+    # Canada prices with USA COGS, FR/IT/ES/NL with DE COGS (cogs_source).
+    for c in cogs_entries(marketplace, month__gte=fb_start, month__lte=end_month):
         mk = c.month.isoformat()
         if c.product.sku:
             cogs_by_month_sku[mk][c.product.sku.upper()] = c
