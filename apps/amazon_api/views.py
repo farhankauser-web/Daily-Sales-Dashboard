@@ -1934,9 +1934,9 @@ def fetch_dashboard_data(request):
 
         cogs_by_sku  = {}
         cogs_by_asin = {}
-        for c in COGSEntry.objects.filter(
-            product__marketplace=marketplace, month=month_start,
-        ).select_related('product'):
+        from apps.dashboard.cogs_source import cogs_entries
+        # Canada prices with USA COGS, FR/IT/ES/NL with DE COGS.
+        for c in cogs_entries(marketplace, month=month_start):
             if c.product.sku:
                 cogs_by_sku[c.product.sku.upper()]  = c
             cogs_by_asin[c.product.asin.upper()] = c

@@ -681,9 +681,8 @@ def product_line_analysis(request):
     month_start = e_d.replace(day=1)
     cogs_by_sku  = {}
     cogs_by_asin = {}
-    for c in COGSEntry.objects.filter(
-        product__marketplace=marketplace, month=month_start,
-    ).select_related('product'):
+    from .cogs_source import cogs_entries
+    for c in cogs_entries(marketplace, month=month_start):
         if c.product.sku:  cogs_by_sku[c.product.sku.upper()]  = c
         if c.product.asin: cogs_by_asin[c.product.asin.upper()] = c
 
@@ -1072,6 +1071,12 @@ def _process_cogs_csv(f, overwrite=False, user=None):
                 raise ValueError('ASIN is required')
             mp_raw = cell(row, 'region') if has_new_format else cell(row, 'marketplace')
             mp = normalize_marketplace(mp_raw)
+            from .cogs_source import cogs_marketplace as _cogs_mp
+            if _cogs_mp(mp) != mp:
+                raise ValueError(
+                    f'{mp.upper()} sells from {_cogs_mp(mp).upper()} stock and uses '
+                    f'{_cogs_mp(mp).upper()} COGS — enter this cost with Region '
+                    f'{_cogs_mp(mp).upper()} instead')
             ms = cell(row, 'month').strip()
             if len(ms) == 7:
                 ms += '-01'
@@ -1124,6 +1129,11 @@ def _process_cogs_csv(f, overwrite=False, user=None):
             else:
                 result['updated'] += 1
             result['affected'].add((mp, month))
+            # Marketplaces priced from this one's COGS (CA ← USA, FR/IT/ES/NL ← DE)
+            from apps.core.markets import MARKETPLACES as _MPS
+            for _dep in _MPS:
+                if _dep != mp and _cogs_mp(_dep) == mp:
+                    result['affected'].add((_dep, month))
         except Exception as e:
             result['errors'].append(f'Row {i}: {e}')
     return result
@@ -1164,13 +1174,20 @@ def cogs_missing_csv(request):
     except (ValueError, IndexError):
         return JsonResponse({'error': 'month must be YYYY-MM'}, status=400)
 
+    from .cogs_source import cogs_marketplace
     cost = month_cogs_unit_map(mp, month)
     missing = [u for u in UnifiedSkuUnits.objects.filter(marketplace=mp, month=month)
                if (u.order_units or 0) > 0 and u.sku.upper() not in cost]
     missing.sort(key=lambda u: -(u.order_units or 0))
 
+    # Canada and FR/IT/ES/NL are costed from USA / DE COGS: the CSV is
+    # pre-filled for that marketplace so it uploads to the right place, and
+    # suggested costs are in its currency.
+    src = cogs_marketplace(mp)
+    if src != mp:
+        cost = month_cogs_unit_map(src, month)
     products = {(p.sku or '').upper(): p
-                for p in Product.objects.filter(marketplace=mp) if p.sku}
+                for p in Product.objects.filter(marketplace=src) if p.sku}
 
     def match_parent(sku: str):
         """AMZN.GR.<parent-sku>-<hash>-<cond> → (parent Product, hash, cond)."""
@@ -1204,14 +1221,14 @@ def cogs_missing_csv(request):
             pseudo_asin = 'GR' + hashlib.md5(
                 u.sku.upper().encode()).hexdigest()[:14].upper()
             suggested = cost.get((parent.sku or '').upper(), '')
-            w.writerow([u.sku, pseudo_asin, mp, f'{month:%Y-%m}',
+            w.writerow([u.sku, pseudo_asin, src, f'{month:%Y-%m}',
                         suggested, 0,
                         parent.category or 'GradeResell', '1',
                         _GR_CONDITION.get(cond, cond or 'GR'),
                         u.order_units, parent.sku,
                         'Graded return — suggested Cogs = parent cost; adjust if needed'])
         else:
-            w.writerow([u.sku, '', mp, f'{month:%Y-%m}',
+            w.writerow([u.sku, '', src, f'{month:%Y-%m}',
                         '', 0, '', '', '',
                         u.order_units, '',
                         'No parent match — fill ASIN/ProductType/PackSize/Variant'])
