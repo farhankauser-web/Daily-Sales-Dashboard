@@ -11,3 +11,6 @@ openpyxl==3.1.5
 # Postgres driver — used only when DATABASE_URL points at Postgres (EC2/prod).
 # Harmless to install locally; the SQLite dev default never imports it.
 psycopg2-binary==2.9.9
+# Amazon Marketing Stream (S3/SQS) + v2 Parquet files
+boto3>=1.34
+pyarrow>=22.0
