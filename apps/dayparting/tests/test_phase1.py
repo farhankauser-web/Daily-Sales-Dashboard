@@ -25,7 +25,7 @@ class FakeClient:
         self._c, self._e, self._err, self._u = camps, list(ents), list(errors), usage or {}
 
     def campaigns(self):
-        return [dict(c) for c in self._c]
+        return [dict(c) for c in self._c], list(getattr(self, 'camp_errors', []))
 
     def bid_entities(self):
         return [dict(e) for e in self._e], list(self._err)
@@ -124,3 +124,15 @@ class ViewTests(TestCase):
             r = self.client.get(url)
             self.assertEqual(r.status_code, 200, url)
         self.assertEqual(self.client.get('/dayparting/?mp=de').status_code, 404)
+
+
+class CampaignFamilyFailureTests(TestCase):
+    def test_failed_type_left_alone(self):
+        sb = ads_cm.norm_sb_campaign(SB_CAMP)
+        sync_settings('usa', FakeClient([sb, ads_cm.norm_sp_campaign(SP_CAMP)]))
+        fc = FakeClient([ads_cm.norm_sp_campaign(SP_CAMP)])
+        fc.camp_errors = ['sb: POST /sb/v4/campaigns/list -> 400']
+        r = sync_settings('usa', fc)
+        self.assertEqual(AdsCampaign.objects.get(campaign_id=SB_CAMP['campaignId']).state, 'enabled')
+        self.assertEqual(r['campaign_errors'], fc.camp_errors)
+        self.assertEqual(AdsSettingChange.objects.count(), 0)
