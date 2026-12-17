@@ -218,7 +218,7 @@ const CATALOG = {{ catalog_json|safe }};
 const LAYOUT  = {{ layout_json|safe }};
 const REGIONS = Array.from(document.querySelectorAll('#ccRegion .mp-btn')).map(b=>b.dataset.mp);
 const charts = {};
-let uid = 0, SCOPE = null;
+let uid = 0, SCOPE = null, GEN = 0;   // GEN: responses from an older filter are dropped
 
 /* ── filter state: URL first, then the app-wide sticky region, default = yesterday ── */
 const Q = new URLSearchParams(location.search);
@@ -257,12 +257,13 @@ document.querySelectorAll('#ccPresets .date-btn').forEach(b=>b.onclick=()=>{ ST.
 document.getElementById('ccCompare').onchange=e=>{ ST.compare=e.target.value; refresh(); };
 function ccApplyRange(e){ e.preventDefault(); ST.preset='custom'; ST.start=document.getElementById('ccStart').value;
   ST.end=document.getElementById('ccEnd').value; refresh(); return false; }
-function refresh(){ syncUrl(); paintFilter(); loadSummary().then(reloadAll); }
+function refresh(){ GEN++; syncUrl(); paintFilter(); loadSummary().then(reloadAll); }
 
 /* ── executive strip ── */
 let TREND = null;
 async function loadSummary(){
-  const r = await fetch('/command-center/api/summary/?'+qs()); const d = await r.json(); SCOPE = d.scope;
+  const g = GEN; const r = await fetch('/command-center/api/summary/?'+qs()); const d = await r.json();
+  if(g !== GEN) return; SCOPE = d.scope;
   document.getElementById('ccStart').value = SCOPE.start; document.getElementById('ccEnd').value = SCOPE.end;
   const cmpTxt = SCOPE.compare==='ly' ? `${SCOPE.ly[0]} → ${SCOPE.ly[1]}` : `${SCOPE.prev[0]} → ${SCOPE.prev[1]}`;
   document.getElementById('ccPeriod').innerHTML = `<b>${SCOPE.start===SCOPE.end ? SCOPE.start : SCOPE.start+' → '+SCOPE.end}</b>
@@ -310,13 +311,15 @@ function removeItem(el){ const c=charts[el.getAttribute('gs-id')]; if(c) c.destr
 async function loadWidget(el){
   const key=el.dataset.key, body=el.querySelector('.cc-body');
   body.classList.remove('pad0'); body.innerHTML='<div class="cc-loading">Loading…</div>';
+  const g=GEN;
   try{ const r=await fetch(`/command-center/api/widget/?key=${encodeURIComponent(key)}&config=${encodeURIComponent(el.dataset.cfg||'{}')}&${qs()}`);
-       const d=await r.json(); if(d.error) return RENDER._default(body,d); (RENDER[key]||RENDER._default)(body,d,el); }
+       const d=await r.json(); if(g!==GEN) return; if(d.error) return RENDER._default(body,d); (RENDER[key]||RENDER._default)(body,d,el); }
   catch(e){ body.innerHTML='<div class="cc-loading">Couldn’t load.</div>'; }
 }
 function reloadAll(){ grid.getGridItems().forEach(loadWidget); }
-function chartIn(el, body, cfg){ const id=el.getAttribute('gs-id'); charts[id]&&charts[id].destroy();
-  body.classList.add('pad0'); body.innerHTML='<div style="position:relative;height:100%;padding:6px"><canvas></canvas></div>';
+function chartIn(el, body, cfg, header){ const id=el.getAttribute('gs-id'); charts[id]&&charts[id].destroy();
+  body.classList.add('pad0');
+  body.innerHTML=`<div style="display:flex;flex-direction:column;height:100%">${header||''}<div style="position:relative;flex:1;min-height:0;padding:6px"><canvas></canvas></div></div>`;
   charts[id]=new Chart(body.querySelector('canvas'), cfg); }
 const SMALL={maintainAspectRatio:false,plugins:{legend:{labels:{boxWidth:10,font:{size:10}}}},
   scales:{x:{grid:{display:false},ticks:{font:{size:10}}},y:{ticks:{font:{size:10}}}}};
@@ -361,8 +364,8 @@ const RENDER = {
       {data:bar,backgroundColor:col,stack:'s',borderRadius:2}]},
       options:{maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{filter:i=>i.datasetIndex===1,
         callbacks:{label:c=>`${st[c.dataIndex].label}: ${money(st[c.dataIndex].value)}`}}},
-        scales:{x:{stacked:true,grid:{display:false},ticks:{font:{size:10}}},y:{stacked:true,ticks:{font:{size:10},callback:v=>money(v)}}}}});
-    body.insertAdjacentHTML('afterbegin',`<div class="cc-sub" style="padding:6px 8px 0">Contribution ${pct(d.cm_pct)} · profit after ads ${pct(d.gm_pct)} · TACoS ${pct(d.tacos)}</div>`); },
+        scales:{x:{stacked:true,grid:{display:false},ticks:{font:{size:10},autoSkip:false,maxRotation:0}},y:{stacked:true,ticks:{font:{size:10},callback:v=>money(v)}}}}},
+      `<div class="cc-sub" style="padding:6px 8px 0;margin:0">Contribution ${pct(d.cm_pct)} · profit after ads ${pct(d.gm_pct)} · TACoS ${pct(d.tacos)}</div>`); },
   period_comparison(body,d){ body.classList.add('pad0');
     body.innerHTML=`<table class="cc-mini"><tr><th>Metric</th><th>Selected</th><th>Previous</th><th>Δ</th><th>Last year</th><th>Δ</th></tr>${
       d.rows.map(r=>`<tr><td>${r.label}</td><td><b>${fmtv(r.cur,r.fmt)}</b></td><td>${d.has_prev?fmtv(r.prev,r.fmt):'–'}</td><td>${badge(r.d_prev,r.kind,r.good)}</td>
