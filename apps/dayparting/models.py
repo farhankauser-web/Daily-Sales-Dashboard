@@ -181,9 +181,129 @@ class DaypartSchedule(models.Model):
     activated_at = models.DateTimeField(null=True, blank=True)
     paused_at    = models.DateTimeField(null=True, blank=True)
 
+    # Phase 3 execution state
+    pulse_paused_campaign = models.BooleanField(default=False,
+                              help_text='True only while the campaign is paused BY PULSE (pause window)')
+    pause_suppressed = models.BooleanField(default=False,
+                              help_text='Someone re-enabled the campaign during a pause window: no re-pause until it ends')
+    restore_pending = models.BooleanField(default=False,
+                              help_text='Settings must be put back to base (schedule paused/stopped)')
+    fail_streak     = models.PositiveSmallIntegerField(default=0)
+    last_run_at     = models.DateTimeField(null=True, blank=True)
+    last_run_status = models.CharField(max_length=16, blank=True)
+    last_run_note   = models.CharField(max_length=500, blank=True)
+
     class Meta:
         db_table = 'dp_schedule'
         indexes = [models.Index(fields=['marketplace', 'campaign_id', 'status'], name='dp_sched_mp_camp')]
 
     def __str__(self):
         return f'{self.marketplace} {self.campaign_id} v{self.version} {self.status}'
+
+
+
+class DaypartBase(models.Model):
+    """
+    The value a setting returns to, captured at Apply. Hourly targets are
+    always computed from base_value, never from the previous hour.
+    last_set_value is what Pulse last wrote AND Amazon confirmed; a current
+    Amazon value equal to neither means someone changed it outside Pulse.
+    """
+    schedule     = models.ForeignKey(DaypartSchedule, on_delete=models.CASCADE, related_name='bases')
+    marketplace  = models.CharField(max_length=8)
+    ad_product   = models.CharField(max_length=4)
+    campaign_id  = models.CharField(max_length=32)
+    entity_type  = models.CharField(max_length=10, help_text='campaign | keyword | target | adgroup')
+    entity_id    = models.CharField(max_length=32)
+    field        = models.CharField(max_length=24, help_text='bid | budget | state | placement_top | ...')
+    base_value   = models.CharField(max_length=64)
+    last_set_value = models.CharField(max_length=64, blank=True)
+    last_set_at  = models.DateTimeField(null=True, blank=True)
+    updated_from = models.CharField(max_length=16, default='activation',
+                                    help_text='activation | first_seen | manual_edit')
+    updated_at   = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'dp_base'
+        unique_together = [['schedule', 'entity_type', 'entity_id', 'field']]
+
+
+class DaypartRun(models.Model):
+    """One hourly execution pass for one marketplace (duplicate-job protection)."""
+    marketplace = models.CharField(max_length=8)
+    local_date  = models.DateField()
+    local_hour  = models.PositiveSmallIntegerField()
+    attempt     = models.PositiveSmallIntegerField(default=1)
+    status      = models.CharField(max_length=12, default='running',
+                                   help_text='running | ok | partial | failed | skipped')
+    started_at  = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True)
+    counts      = models.JSONField(default=dict)
+    note        = models.TextField(blank=True)
+
+    class Meta:
+        db_table = 'dp_run'
+        unique_together = [['marketplace', 'local_date', 'local_hour']]
+
+
+class DaypartChange(models.Model):
+    """Every change Pulse sent to Amazon, with what Amazon held before and confirmed after."""
+    run          = models.ForeignKey(DaypartRun, null=True, on_delete=models.SET_NULL, related_name='changes')
+    schedule     = models.ForeignKey(DaypartSchedule, null=True, on_delete=models.SET_NULL, related_name='changes')
+    marketplace  = models.CharField(max_length=8)
+    ad_product   = models.CharField(max_length=4)
+    campaign_id  = models.CharField(max_length=32)
+    entity_type  = models.CharField(max_length=10)
+    entity_id    = models.CharField(max_length=32)
+    field        = models.CharField(max_length=24)
+    lever        = models.CharField(max_length=12, help_text='bids | pause | budget | placement | restore')
+    before_value = models.CharField(max_length=64, blank=True)
+    target_value = models.CharField(max_length=64)
+    confirmed_value = models.CharField(max_length=64, blank=True)
+    status       = models.CharField(max_length=14, help_text='applied | failed | verify_failed | dry_run')
+    reason       = models.CharField(max_length=300, blank=True)
+    created_at   = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'dp_change'
+        indexes = [models.Index(fields=['marketplace', 'campaign_id', '-created_at'], name='dp_dc_mp_camp'),
+                   models.Index(fields=['-created_at'], name='dp_dc_time')]
+
+
+class DaypartTopup(models.Model):
+    """One budget top-up for one ads-account day: allocated once, never stacked."""
+    schedule     = models.ForeignKey(DaypartSchedule, on_delete=models.CASCADE, related_name='topups')
+    marketplace  = models.CharField(max_length=8)
+    campaign_id  = models.CharField(max_length=32)
+    ads_date     = models.DateField()
+    base_budget  = models.DecimalField(max_digits=12, decimal_places=2)
+    allocated    = models.DecimalField(max_digits=12, decimal_places=2)
+    applied_at   = models.DateTimeField(null=True)
+    restored_at  = models.DateTimeField(null=True)
+    day_spend    = models.DecimalField(max_digits=12, decimal_places=2, null=True,
+                                       help_text='Campaign spend that ads day (filled next day)')
+    extra_spent  = models.DecimalField(max_digits=12, decimal_places=2, null=True,
+                                       help_text='max(0, day spend - base budget): top-up actually used')
+
+    class Meta:
+        db_table = 'dp_topup'
+        unique_together = [['schedule', 'ads_date']]
+
+
+class DaypartControl(models.Model):
+    """Global switches. One row (key='global')."""
+    key               = models.CharField(max_length=16, unique=True, default='global')
+    execution_enabled = models.BooleanField(default=False, help_text='Kill switch: off = restore everything to base')
+    dry_run           = models.BooleanField(default=True, help_text='Compute and log changes without sending them')
+    daily_spend_ceiling = models.JSONField(default=dict, blank=True,
+                          help_text='{marketplace: amount}; crossing it pauses that marketplace\'s schedules')
+    updated_by        = models.CharField(max_length=128, blank=True)
+    updated_at        = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'dp_control'
+
+    @classmethod
+    def get(cls):
+        obj, _ = cls.objects.get_or_create(key='global')
+        return obj

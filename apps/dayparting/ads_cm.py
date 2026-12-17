@@ -254,3 +254,141 @@ def norm_budget_rule(r: dict) -> dict:
             'rule_type': d.get('ruleType') or ('PERFORMANCE' if d.get('performanceMeasureCondition') else 'SCHEDULE'),
             'state': r.get('ruleState') or '', 'status': r.get('ruleStatus') or '',
             'increase_pct': Decimal(str(inc)) if inc is not None else None, 'details': r}
+
+
+# ═══ Phase 3: scoped reads and writes ═══════════════════════════════════
+# Writes are only ever called by apps.dayparting.executor, which records every
+# change (DaypartChange) and verifies it by reading Amazon back.
+
+SP_PLACEMENT_KEYS = {'top': 'PLACEMENT_TOP', 'rest': 'PLACEMENT_REST_OF_SEARCH', 'product': 'PLACEMENT_PRODUCT_PAGE'}
+SB_PLACEMENT_KEYS = {'top': 'TOP_OF_SEARCH', 'rest': 'REST_OF_SEARCH', 'product': 'DETAIL_PAGE'}
+
+
+def _chunks(xs, n):
+    for i in range(0, len(xs), n):
+        yield xs[i:i + n]
+
+
+class CMWriter(CMClient):
+    """Scoped reads for a set of campaigns + batch updates with per-item results."""
+
+    # ── scoped reads ────────────────────────────────────────────────────
+    def campaigns_by_id(self, ad_product: str, ids: list[str]) -> list[dict]:
+        out = []
+        for ch in _chunks([str(i) for i in ids], 100):
+            if ad_product == 'sp':
+                out += [norm_sp_campaign(c) for c in self._list_v3(
+                    '/sp/campaigns/list', CT['sp_campaign'], 'campaigns', {'campaignIdFilter': {'include': ch}})]
+            elif ad_product == 'sb':
+                out += [norm_sb_campaign(c) for c in self._list_v3(
+                    '/sb/v4/campaigns/list', CT['sb_campaign'], 'campaigns', {'campaignIdFilter': {'include': ch}}, page=100)]
+            else:
+                out += [norm_sd_campaign(c) for c in self._list_offset(
+                    '/sd/campaigns', 'campaignIdFilter=' + ','.join(ch))]
+        return out
+
+    def bids_by_campaign(self, ad_product: str, ids: list[str]) -> list[dict]:
+        out = []
+        live = {'stateFilter': {'include': LIVE_STATES}}
+        for ch in _chunks([str(i) for i in ids], 100):
+            f = {**live, 'campaignIdFilter': {'include': ch}}
+            if ad_product == 'sp':
+                out += [norm_sp_adgroup(x) for x in self._list_v3('/sp/adGroups/list', CT['sp_adgroup'], 'adGroups', f)]
+                out += [norm_sp_keyword(x) for x in self._list_v3('/sp/keywords/list', CT['sp_keyword'], 'keywords', f)]
+                out += [norm_sp_target(x) for x in self._list_v3('/sp/targets/list', CT['sp_target'], 'targetingClauses', f)]
+            elif ad_product == 'sb':
+                q = 'stateFilter=enabled,paused&campaignIdFilter=' + ','.join(ch)
+                out += [norm_sb_keyword(x) for x in self._list_offset('/sb/keywords', q)]
+            else:
+                q = 'stateFilter=enabled,paused&campaignIdFilter=' + ','.join(ch)
+                out += [norm_sd_adgroup(x) for x in self._list_offset('/sd/adGroups', q)]
+                out += [norm_sd_target(x) for x in self._list_offset('/sd/targets', q)]
+        return out
+
+    # ── writes ──────────────────────────────────────────────────────────
+    def update(self, ad_product: str, entity_type: str, items: list[dict]) -> dict[str, tuple[bool, str]]:
+        """
+        items: [{'id': entity id, ...payload fields as Amazon expects}].
+        Returns {id: (ok, message)} for every item sent. Never raises for an
+        item-level rejection; raises CMError only when the whole call fails.
+        """
+        results: dict[str, tuple[bool, str]] = {}
+        route = {
+            ('sp', 'campaign'): ('/sp/campaigns', CT['sp_campaign'], 'campaigns', 'campaignId', 1000, 'v3'),
+            ('sp', 'keyword'):  ('/sp/keywords', CT['sp_keyword'], 'keywords', 'keywordId', 1000, 'v3'),
+            ('sp', 'target'):   ('/sp/targets', CT['sp_target'], 'targetingClauses', 'targetId', 1000, 'v3'),
+            ('sp', 'adgroup'):  ('/sp/adGroups', CT['sp_adgroup'], 'adGroups', 'adGroupId', 1000, 'v3'),
+            ('sb', 'campaign'): ('/sb/v4/campaigns', CT['sb_campaign'], 'campaigns', 'campaignId', 100, 'v3'),
+            ('sb', 'keyword'):  ('/sb/keywords', None, None, 'keywordId', 100, 'list'),
+            ('sd', 'campaign'): ('/sd/campaigns', None, None, 'campaignId', 100, 'list'),
+            ('sd', 'target'):   ('/sd/targets', None, None, 'targetId', 100, 'list'),
+            ('sd', 'adgroup'):  ('/sd/adGroups', None, None, 'adGroupId', 100, 'list'),
+        }.get((ad_product, entity_type))
+        if route is None:
+            return {str(i['id']): (False, f'{ad_product} {entity_type} updates not supported') for i in items}
+        path, ct, key, idf, size, style = route
+        for ch in _chunks(items, size):
+            body_items = []
+            for it in ch:
+                b = {k: v for k, v in it.items() if k != 'id'}
+                b[idf] = int(it['id']) if style == 'list' else str(it['id'])
+                body_items.append(b)
+            if style == 'v3':
+                j = self.request('PUT', path, ct=ct, body={key: body_items})
+                block = j.get(key) or {}
+                for s in block.get('success') or []:
+                    results[str(ch[s['index']]['id'])] = (True, '')
+                for e in block.get('error') or []:
+                    msg = '; '.join(f"{x.get('errorType', '')}: {json.dumps(x.get('errorValue', ''))[:160]}"
+                                    for x in (e.get('errors') or [])) or 'rejected'
+                    results[str(ch[e['index']]['id'])] = (False, msg)
+            else:
+                j = self.request('PUT', path, body=body_items)
+                for n, r in enumerate(j if isinstance(j, list) else []):
+                    rid = str(r.get(idf) or ch[n]['id'])
+                    ok = (r.get('code') or '').upper() == 'SUCCESS'
+                    results[rid] = (ok, '' if ok else f"{r.get('code')}: {r.get('description', '')}"[:300])
+            for it in ch:
+                results.setdefault(str(it['id']), (False, 'no result returned by Amazon'))
+        return results
+
+
+def campaign_payload(ad_product: str, raw: dict, changes: dict) -> dict:
+    """
+    Amazon update body for one campaign. `changes` uses Pulse field names
+    (budget, state, placement_top/rest/product). Nested bidding objects are
+    sent whole, copied from Amazon's current value, so the strategy and
+    audience adjustments are preserved.
+    """
+    p = {}
+    if 'budget' in changes:
+        if ad_product == 'sp':
+            p['budget'] = {'budget': float(changes['budget']), 'budgetType': 'DAILY'}
+        else:
+            p['budget'] = float(changes['budget'])
+    if 'state' in changes:
+        p['state'] = changes['state'].upper() if ad_product in ('sp', 'sb') else changes['state'].lower()
+    plc = {k[len('placement_'):]: int(v) for k, v in changes.items() if k.startswith('placement_')}
+    if plc and ad_product == 'sp':
+        db = json.loads(json.dumps(raw.get('dynamicBidding') or {}))
+        cur = {x['placement']: x['percentage'] for x in db.get('placementBidding') or []}
+        for k, v in plc.items():
+            cur[SP_PLACEMENT_KEYS[k]] = v
+        db['placementBidding'] = [{'placement': k, 'percentage': v} for k, v in cur.items()]
+        p['dynamicBidding'] = db
+    elif plc and ad_product == 'sb':
+        bd = json.loads(json.dumps(raw.get('bidding') or {}))
+        cur = {x['placement']: x['percentage'] for x in bd.get('bidAdjustmentsByPlacement') or []}
+        for k, v in plc.items():
+            cur[SB_PLACEMENT_KEYS[k]] = v
+        bd['bidAdjustmentsByPlacement'] = [{'placement': k, 'percentage': v} for k, v in cur.items()]
+        p['bidding'] = bd
+    return p
+
+
+def bid_payload(ad_product: str, entity: dict, bid) -> dict:
+    field = 'defaultBid' if entity['entity_type'] == 'adgroup' else 'bid'
+    p = {field: float(bid)}
+    if ad_product == 'sb' and entity['entity_type'] == 'keyword':
+        p.update({'adGroupId': int(entity['ad_group_id']), 'campaignId': int(entity['campaign_id'])})
+    return p

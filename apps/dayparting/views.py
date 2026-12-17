@@ -144,8 +144,11 @@ def _mp_ok(request, mp):
 def api_schedule(request, mp, campaign_id):
     _mp_ok(request, mp)
     s = sch.current(mp, campaign_id)
+    from .models import DaypartControl
+    c = DaypartControl.get()
     return JsonResponse({'schedule': sch.as_json(s), 'exposure': sch.exposure_table(s) if s else None,
-                         'execution_enabled': False})
+                         'execution_enabled': c.execution_enabled, 'dry_run': c.dry_run,
+                         'can_manage': request.user.is_superuser or request.user.has_perm_flag('can_manage_ads')})
 
 
 @login_required
@@ -171,3 +174,104 @@ def api_schedule_save(request, mp, campaign_id):
     except (sch.ScheduleError, ValueError, KeyError, TypeError) as e:
         return JsonResponse({'error': str(e)}, status=400)
     return JsonResponse({'schedule': sch.as_json(s), 'exposure': sch.exposure_table(s)})
+
+
+# ── Phase 3: execution controls ─────────────────────────────────────────────
+from apps.amazon_api.models import AmazonAPIConfig                  # noqa: E402
+from . import executor                                             # noqa: E402
+from .ads_cm import CMError, CMWriter                              # noqa: E402
+from .models import DaypartChange, DaypartControl, DaypartRun, DaypartSchedule, DaypartTopup  # noqa: E402
+
+MANAGE = 'can_manage_ads'
+
+
+def _writer(mp):
+    cfg = AmazonAPIConfig.objects.filter(marketplace=mp, is_active=True).first()
+    return CMWriter(cfg) if cfg and cfg.has_ads_credentials() else None
+
+
+def _can_manage(user):
+    return user.is_superuser or user.has_perm_flag(MANAGE)
+
+
+def _control_json():
+    c = DaypartControl.get()
+    return {'execution_enabled': c.execution_enabled, 'dry_run': c.dry_run,
+            'daily_spend_ceiling': c.daily_spend_ceiling, 'updated_by': c.updated_by, 'updated_at': c.updated_at}
+
+
+@login_required
+@permission_required(MANAGE)
+@require_POST
+def api_schedule_activate(request, mp, campaign_id):
+    _mp_ok(request, mp)
+    try:
+        sid = json.loads(request.body or b'{}').get('schedule_id')
+        s = DaypartSchedule.objects.get(pk=sid, marketplace=mp, campaign_id=campaign_id)
+        r = executor.activate(s, request.user.email, _writer(mp))
+    except DaypartSchedule.DoesNotExist:
+        return JsonResponse({'error': 'schedule not found'}, status=404)
+    except (ValueError, CMError) as e:
+        return JsonResponse({'error': str(e)}, status=400)
+    s.refresh_from_db()
+    return JsonResponse({'result': r, 'schedule': sch.as_json(s), 'exposure': sch.exposure_table(s)})
+
+
+@login_required
+@permission_required(MANAGE)
+@require_POST
+def api_schedule_pause(request, mp, campaign_id):
+    _mp_ok(request, mp)
+    s = DaypartSchedule.objects.filter(marketplace=mp, campaign_id=campaign_id, status='active').first()
+    if s is None:
+        return JsonResponse({'error': 'no active schedule'}, status=404)
+    try:
+        r = executor.pause(s, request.user.email, _writer(mp))
+    except (ValueError, CMError) as e:
+        return JsonResponse({'error': str(e)}, status=400)
+    s.refresh_from_db()
+    return JsonResponse({'result': r, 'schedule': sch.as_json(s), 'exposure': sch.exposure_table(s)})
+
+
+@login_required
+@permission_required('can_view_ppc')
+def api_control(request):
+    if request.method == 'POST':
+        if not _can_manage(request.user):
+            return JsonResponse({'error': 'needs can_manage_ads'}, status=403)
+        data = json.loads(request.body or b'{}')
+        c = DaypartControl.get()
+        if 'execution_enabled' in data:
+            c.execution_enabled = bool(data['execution_enabled'])
+        if 'dry_run' in data:
+            c.dry_run = bool(data['dry_run'])
+        if 'daily_spend_ceiling' in data:
+            try:
+                c.daily_spend_ceiling = {k: float(v) for k, v in (data['daily_spend_ceiling'] or {}).items()
+                                         if k in ADS_MARKETPLACES and v not in (None, '')}
+            except (TypeError, ValueError):
+                return JsonResponse({'error': 'ceilings must be numbers'}, status=400)
+        c.updated_by = request.user.email
+        c.save()
+    active = list(DaypartSchedule.objects.filter(status__in=['active', 'paused']).exclude(status='paused', restore_pending=False)
+                  .values('marketplace', 'campaign_id', 'status', 'last_run_at', 'last_run_status', 'last_run_note',
+                          'restore_pending', 'pulse_paused_campaign', 'version', 'approved_by', 'activated_at'))
+    names = dict(AdsCampaign.objects.filter(campaign_id__in=[a['campaign_id'] for a in active]).values_list('campaign_id', 'name'))
+    for a in active:
+        a['name'] = names.get(a['campaign_id'], '')
+    runs = list(DaypartRun.objects.order_by('-started_at')[:12].values(
+        'marketplace', 'local_date', 'local_hour', 'attempt', 'status', 'counts', 'note', 'started_at'))
+    return JsonResponse({'control': _control_json(), 'can_manage': _can_manage(request.user),
+                         'schedules': active, 'runs': runs})
+
+
+@login_required
+@permission_required('can_view_ppc')
+def api_changes(request, mp, campaign_id):
+    _mp_ok(request, mp)
+    rows = list(DaypartChange.objects.filter(marketplace=mp, campaign_id=campaign_id).order_by('-created_at')[:100]
+                .values('created_at', 'lever', 'entity_type', 'entity_id', 'field', 'before_value', 'target_value',
+                        'confirmed_value', 'status', 'reason'))
+    tops = list(DaypartTopup.objects.filter(marketplace=mp, campaign_id=campaign_id).order_by('-ads_date')[:31]
+                .values('ads_date', 'base_budget', 'allocated', 'applied_at', 'day_spend', 'extra_spent'))
+    return JsonResponse({'changes': rows, 'topups': tops})

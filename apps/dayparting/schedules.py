@@ -169,4 +169,6 @@ def as_json(s: DaypartSchedule | None, now=None) -> dict | None:
             'topup_monthly_cap': float(s.topup_monthly_cap) if s.topup_monthly_cap is not None else None,
             'target_acos': float(s.target_acos) if s.target_acos is not None else None,
             'evidence': s.evidence, 'conflicts': check(s), 'next_change': next_change(s, now),
-            'now_slot': dict(zip(('d', 'h'), local_slot(s.marketplace, now)[:2]))}
+            'now_slot': dict(zip(('d', 'h'), local_slot(s.marketplace, now)[:2])),
+            'last_run_at': s.last_run_at, 'last_run_status': s.last_run_status, 'last_run_note': s.last_run_note,
+            'restore_pending': s.restore_pending, 'pulse_paused_campaign': s.pulse_paused_campaign}
