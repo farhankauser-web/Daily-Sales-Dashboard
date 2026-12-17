@@ -3,16 +3,6 @@
 {% block page_title %}Command Center{% endblock %}
 {% block nav_command_center %}active{% endblock %}
 
-{% block topbar_controls %}
-<div class="mp-selector" id="ccRegion">
-  <button class="mp-btn active" data-mp="all">All</button>
-  <button class="mp-btn" data-mp="usa">🇺🇸 USA</button>
-  <button class="mp-btn" data-mp="uk">🇬🇧 UK</button>
-  <button class="mp-btn" data-mp="ae">🇦🇪 UAE</button>
-  <button class="mp-btn" data-mp="sa">🇸🇦 KSA</button>
-</div>
-{% endblock %}
-
 {% block extra_head %}
 <link href="https://cdn.jsdelivr.net/npm/gridstack@10.3.1/dist/gridstack.min.css" rel="stylesheet">
 <style>
@@ -115,27 +105,99 @@
     display:grid;place-items:center;font-size:14px;flex:none}
   .cc-wopt .t{font-size:12.5px;font-weight:600} .cc-wopt .d{font-size:11px;color:var(--text3)}
   .cc-wopt .pl{margin-left:auto;color:var(--orange);font-weight:800}
+  /* ── filter bar + executive strip ── */
+  .cc-filter{position:sticky;top:0;z-index:50;background:var(--bg);padding:8px 0 10px;margin:-4px 0 10px;
+    display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--border)}
+  .cc-frow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .cc-frow .mp-selector{flex-wrap:wrap}
+  .cc-range{display:flex;align-items:center;gap:4px;border:1px solid var(--border2);border-radius:var(--r);padding:1px 4px;background:var(--bg2)}
+  .cc-range.on{border-color:var(--orange);box-shadow:0 0 0 1px var(--orange)}
+  .cc-range input{border:none;background:transparent;color:var(--text);font:inherit;font-size:11px;padding:3px 2px}
+  .cc-range button{border:none;background:var(--bg3);color:var(--text);font-size:11px;padding:3px 8px;border-radius:3px;cursor:pointer}
+  .cc-range.on button{background:var(--orange);color:#fff}
+  .cc-sel{padding:4px 6px;border:1px solid var(--border2);border-radius:var(--r);background:var(--bg2);color:var(--text);font-size:11px}
+  .cc-period{font-size:12px;color:var(--text2)} .cc-period b{color:var(--text)}
+  .cc-notes{font-size:11px;color:var(--warn-ink)}
+  .cc-kpis{display:grid;grid-template-columns:repeat(5,minmax(150px,1fr));gap:10px;margin-bottom:12px}
+  @media(max-width:1100px){.cc-kpis{grid-template-columns:repeat(3,1fr)}}
+  .cc-k{background:var(--bg2);border:1px solid var(--border);border-radius:var(--r2);padding:10px 12px;box-shadow:var(--shadow-sm)}
+  .cc-k .l{font-size:10.5px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.04em}
+  .cc-k .v{font-size:22px;font-weight:700;letter-spacing:-.4px;margin:4px 0 3px;font-variant-numeric:tabular-nums}
+  .cc-k .c{font-size:11px;color:var(--text3)}
+  .cc-strip{display:grid;grid-template-columns:7fr 5fr;gap:12px;margin-bottom:16px}
+  @media(max-width:1100px){.cc-strip{grid-template-columns:1fr}}
+  .cc-panel{background:var(--bg2);border:1px solid var(--border);border-radius:var(--r2);box-shadow:var(--shadow-sm);overflow:hidden}
+  .cc-panel .cc-head{position:static}
+  .cc-panel table{width:100%;font-size:12px;border-collapse:collapse}
+  .cc-panel td,.cc-panel th{padding:6px 9px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap}
+  .cc-panel td:first-child,.cc-panel th:first-child{text-align:left}
+  .cc-panel tr.nodata td{color:var(--text3)}
+  .cc-boardhead{display:flex;justify-content:space-between;align-items:center;margin:6px 0 6px}
+  .cc-boardhead h3{margin:0;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--text2)}
+  .cc-mini{width:100%;font-size:12px;border-collapse:collapse}
+  .cc-mini td,.cc-mini th{padding:5px 6px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap}
+  .cc-mini td:first-child,.cc-mini th:first-child{text-align:left}
+  .cc-mini th{color:var(--text3);font-weight:600;font-size:11px}
+  .cc-sub{font-size:11px;color:var(--text3);margin:0 0 6px}
+  .cc-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .cc-big{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+  .cc-pool{border:1px solid var(--border);border-radius:6px;padding:7px 9px;margin-bottom:7px;background:var(--bg4)}
 </style>
 {% endblock %}
 
-{% block topbar_actions %}
-  <button class="btn btn-secondary btn-sm" id="ccEdit">⧉ Edit layout</button>
-  <button class="btn btn-secondary btn-sm" id="ccReset" title="Restore default layout">↺</button>
-  <button class="btn btn-primary btn-sm" id="ccAdd">＋ Add widget</button>
-{% endblock %}
-
 {% block content %}
-<div class="cc-bar">
-  <span class="cc-hint" id="ccStatus">Your personal Command Center · drag &amp; resize in Edit mode</span>
+<div class="cc-filter" id="ccFilter">
+  <div class="cc-frow">
+    <div class="mp-selector" id="ccRegion">
+      <button class="mp-btn" data-mp="all">🌐 All</button>
+      {% for r in regions %}<button class="mp-btn" data-mp="{{ r.code }}" title="{{ r.label }} · {{ r.currency }}">{{ r.flag }} {{ r.short }}</button>{% endfor %}
+    </div>
+  </div>
+  <div class="cc-frow">
+    <div class="date-bar" id="ccPresets">
+      {% for p, label in presets %}<button class="date-btn" data-p="{{ p }}">{{ label }}</button>{% endfor %}
+    </div>
+    <form class="cc-range" id="ccRange" onsubmit="return ccApplyRange(event)">
+      <input type="date" id="ccStart" max="{{ today }}" required> <span>→</span>
+      <input type="date" id="ccEnd" max="{{ today }}" required>
+      <button type="submit">Apply</button>
+    </form>
+    <select class="cc-sel" id="ccCompare" title="Change badges compare against">
+      <option value="prev">vs previous period</option><option value="ly">vs same period last year</option>
+    </select>
+    <span class="cc-period" id="ccPeriod"></span>
+  </div>
+  <div class="cc-notes" id="ccNotes"></div>
 </div>
 
+<div class="cc-kpis" id="ccKpis"></div>
+<div class="cc-strip">
+  <div class="cc-panel">
+    <div class="cc-head"><span class="cc-title">▤ Marketplace scorecard</span><span class="cc-tools" id="ccScoreSub"></span></div>
+    <div style="overflow-x:auto"><table id="ccScore"></table></div>
+  </div>
+  <div class="cc-panel">
+    <div class="cc-head"><span class="cc-title">◠ Revenue, ad spend &amp; profit</span><span class="cc-tools" id="ccTrendSub"></span></div>
+    <div style="height:260px;padding:8px"><canvas id="ccTrend"></canvas></div>
+  </div>
+</div>
+
+<div class="cc-boardhead">
+  <h3>Your board</h3>
+  <div style="display:flex;gap:8px;align-items:center">
+    <span class="cc-hint" id="ccStatus">Drag &amp; resize in Edit mode</span>
+    <button class="btn btn-secondary btn-sm" id="ccEdit">⧉ Edit layout</button>
+    <button class="btn btn-secondary btn-sm" id="ccReset" title="Restore default board">↺</button>
+    <button class="btn btn-primary btn-sm" id="ccAdd">＋ Add widget</button>
+  </div>
+</div>
 <div class="grid-stack" id="grid"></div>
 <button class="btn btn-ghost cc-ghost" id="ccAdd2" style="margin-top:12px">＋ Add widget</button>
 
 <div class="cc-scrim" id="ccScrim"></div>
 <aside class="cc-drawer" id="ccDrawer" aria-label="Widget library">
   <h3>Add a widget</h3>
-  <div class="cc-hint">Click to place it on your board</div>
+  <div class="cc-hint">Click to place it on your board. Every widget follows the region and dates above.</div>
   {% for cat, widgets in catalog_by_cat.items %}
   <div class="cc-cat">{{ cat }}</div>
   {% for w in widgets %}
@@ -154,340 +216,244 @@
 <script>
 const CATALOG = {{ catalog_json|safe }};
 const LAYOUT  = {{ layout_json|safe }};
-const charts = {};   // domId -> Chart instance
-let uid = 0;
-// Region is app-wide sticky: shared localStorage key, persists across pages.
-let REGION = localStorage.getItem('ix_region') || 'all';
+const REGIONS = Array.from(document.querySelectorAll('#ccRegion .mp-btn')).map(b=>b.dataset.mp);
+const charts = {};
+let uid = 0, SCOPE = null;
 
-const grid = GridStack.init({
-  column: 12, cellHeight: 74, margin: 0, float: true,
-  handle: '.cc-drag', staticGrid: true,          // start in view mode
-}, document.getElementById('grid'));
+/* ── filter state: URL first, then the app-wide sticky region, default = yesterday ── */
+const Q = new URLSearchParams(location.search);
+const ST = {
+  region: Q.get('region') || localStorage.getItem('ix_region') || 'all',
+  preset: Q.get('preset') || 'yesterday', start: Q.get('start') || '', end: Q.get('end') || '',
+  compare: Q.get('compare') || 'prev'};
+if(!REGIONS.includes(ST.region)) ST.region = 'all';
+function qs(){ const p = {region:ST.region, preset:ST.preset, compare:ST.compare};
+  if(ST.preset==='custom'){ p.start=ST.start; p.end=ST.end; } return new URLSearchParams(p).toString(); }
+function syncUrl(){ history.replaceState(null,'','?'+qs()); localStorage.setItem('ix_region', ST.region); }
 
-// Per-region currency; the unified "All" view stays in USD.
-const CUR={usa:'$',ca:'$',uk:'£',ae:'AED ',sa:'SAR ',de:'€', fr:'€', it:'€', es:'€', nl:'€'};
-function curSym(mp){ return CUR[mp] || '$'; }
-function money(n,mp){ n=+n||0;
-  const sym = curSym(mp || (REGION!=='all'?REGION:null));
-  const a=Math.abs(n);
-  if(a>=1000) return sym+(n/1000).toFixed(a>=100000?0:1)+'k'; return sym+n.toFixed(0); }
-function fmt(v,f){ if(f==='currency')return money(v); if(f==='pct')return (+v).toFixed(2)+'%';
-  if(f==='int')return (+v||0).toLocaleString(); return v; }
-// KPI cards take their metric's name as the card title (not "KPI tile").
-const METRIC_TITLE={revenue:'Revenue · last day',gross_margin:'Gross Margin · last day',
-  tacos:'TACoS · last day',units:'Units · last day',ppc:'PPC Spend · last day'};
-function widgetTitle(key,cfg){
-  if(key==='kpi') return METRIC_TITLE[(cfg||{}).metric] || 'KPI';
-  return (CATALOG[key]||{}).title || key;
+/* ── formatting ── */
+const MP_CUR={usa:'$',ca:'C$',uk:'£',ae:'AED ',sa:'SAR ',de:'€',fr:'€',it:'€',es:'€',nl:'€'};
+function sym(mp){ return mp ? (MP_CUR[mp]||'$') : (SCOPE ? SCOPE.symbol : '$'); }
+function money(n, mp){ if(n===null||n===undefined) return '–'; n=+n||0; const s=sym(mp), a=Math.abs(n), sg=n<0?'-':'';
+  if(a>=1e6) return sg+s+(a/1e6).toFixed(2)+'M'; if(a>=1e4) return sg+s+(a/1e3).toFixed(1)+'k';
+  return sg+s+a.toLocaleString(undefined,{maximumFractionDigits:a<100?2:0}); }
+function num(n){ return n===null||n===undefined ? '–' : Math.round(n).toLocaleString(); }
+function pct(n,d=1){ return n===null||n===undefined ? '–' : (+n).toFixed(d)+'%'; }
+function fmtv(v,f){ return f==='money'||f==='currency' ? money(v) : f==='pct' ? pct(v) : f==='int' ? num(v) : (v??'–'); }
+function badge(d, kind, good){ if(d===null||d===undefined) return '<span style="color:var(--text3)">–</span>';
+  const up = d>=0, ok = good==='down' ? !up : up;
+  return `<span class="cc-delta ${ok?'cc-up':'cc-dn'}">${up?'▲':'▼'} ${Math.abs(d).toFixed(kind==='pt'?1:1)}${kind==='pt'?'pt':'%'}</span>`; }
+const esc = s => String(s??'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ── filter bar ── */
+function paintFilter(){
+  document.querySelectorAll('#ccRegion .mp-btn').forEach(b=>b.classList.toggle('active', b.dataset.mp===ST.region));
+  document.querySelectorAll('#ccPresets .date-btn').forEach(b=>b.classList.toggle('active', b.dataset.p===ST.preset));
+  document.getElementById('ccRange').classList.toggle('on', ST.preset==='custom');
+  document.getElementById('ccCompare').value = ST.compare;
+}
+document.querySelectorAll('#ccRegion .mp-btn').forEach(b=>b.onclick=()=>{ ST.region=b.dataset.mp; refresh(); });
+document.querySelectorAll('#ccPresets .date-btn').forEach(b=>b.onclick=()=>{ ST.preset=b.dataset.p; refresh(); });
+document.getElementById('ccCompare').onchange=e=>{ ST.compare=e.target.value; refresh(); };
+function ccApplyRange(e){ e.preventDefault(); ST.preset='custom'; ST.start=document.getElementById('ccStart').value;
+  ST.end=document.getElementById('ccEnd').value; refresh(); return false; }
+function refresh(){ syncUrl(); paintFilter(); loadSummary().then(reloadAll); }
+
+/* ── executive strip ── */
+let TREND = null;
+async function loadSummary(){
+  const r = await fetch('/command-center/api/summary/?'+qs()); const d = await r.json(); SCOPE = d.scope;
+  document.getElementById('ccStart').value = SCOPE.start; document.getElementById('ccEnd').value = SCOPE.end;
+  const cmpTxt = SCOPE.compare==='ly' ? `${SCOPE.ly[0]} → ${SCOPE.ly[1]}` : `${SCOPE.prev[0]} → ${SCOPE.prev[1]}`;
+  document.getElementById('ccPeriod').innerHTML = `<b>${SCOPE.start===SCOPE.end ? SCOPE.start : SCOPE.start+' → '+SCOPE.end}</b>
+    (${SCOPE.days} day${SCOPE.days>1?'s':''}) · ${SCOPE.usd?'USD, converted daily':SCOPE.currency} · compared with ${cmpTxt}`;
+  document.getElementById('ccNotes').textContent = (d.notes||[]).join(' ');
+  document.getElementById('ccKpis').innerHTML = d.kpis.map(k=>`<div class="cc-k"><div class="l">${k.label}</div>
+    <div class="v">${fmtv(k.value,k.fmt)}</div><div class="c">${badge(k.delta,k.kind,k.good)} ${k.cmp!==null&&k.cmp!==undefined?'from '+fmtv(k.cmp,k.fmt):''}</div></div>`).join('');
+  const rows = d.scorecard||[];
+  document.getElementById('ccScoreSub').textContent = SCOPE.usd ? 'USD' : SCOPE.currency;
+  document.getElementById('ccScore').innerHTML = `<tr><th>Marketplace</th><th>Revenue</th><th>Δ</th><th>Share</th><th>Units</th><th>Ad spend</th>
+      <th>TACoS</th><th>ACoS</th><th title="Contribution margin after ad spend">Profit</th><th>Profit %</th><th>Δ profit</th></tr>` +
+    (rows.map(r=> r.has_data ? `<tr style="cursor:pointer" onclick="ST.region='${r.mp}';refresh()"><td>${r.flag} ${r.label}</td>
+      <td>${money(r.revenue)}</td><td>${badge(r.d_revenue,'pct','up')}</td><td>${pct(r.share,0)}</td><td>${num(r.units)}</td>
+      <td>${money(r.ppc)}</td><td>${pct(r.tacos)}</td><td>${pct(r.acos)}</td>
+      <td class="${r.gm>=0?'cc-pos':'cc-neg'}">${money(r.gm)}</td><td>${pct(r.gm_pct)}</td><td>${badge(r.d_gm,'pct','up')}</td></tr>`
+      : `<tr class="nodata"><td>${r.flag} ${r.label}</td><td colspan=10>No data in this period</td></tr>`).join('') || '<tr><td colspan=11>No data</td></tr>');
+  const t = d.trend, hl = d.highlight;
+  document.getElementById('ccTrendSub').textContent = t.dates.length>SCOPE.days ? `last ${t.dates.length} days · selected dates shaded` : '';
+  TREND && TREND.destroy();
+  TREND = new Chart(document.getElementById('ccTrend'), {data:{labels:t.dates.map(x=>x.slice(5)), datasets:[
+      {type:'bar', label:'Revenue', data:t.revenue, yAxisID:'y',
+       backgroundColor:t.dates.map(x=>x>=hl[0]&&x<=hl[1]?'rgba(0,113,133,.85)':'rgba(0,113,133,.3)'), borderRadius:2},
+      {type:'line', label:'Profit after ads', data:t.gm, borderColor:'#067D62', pointRadius:0, tension:.3, yAxisID:'y'},
+      {type:'line', label:'Ad spend', data:t.ppc, borderColor:'#FF9900', pointRadius:0, tension:.3, yAxisID:'y'}]},
+    options:{maintainAspectRatio:false, interaction:{mode:'index',intersect:false},
+      plugins:{legend:{labels:{boxWidth:10,font:{size:10}}}, tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${money(c.raw)}`}}},
+      scales:{x:{grid:{display:false},ticks:{maxTicksLimit:10,font:{size:10}}}, y:{ticks:{font:{size:10},callback:v=>money(v)}}}}});
 }
 
-function cardShell(w){
-  const spec = CATALOG[w.key] || {icon:'▦'};
-  return `<div class="cc-card">
-    <div class="cc-head">
-      <span class="cc-title"><span>${spec.icon||''}</span>${widgetTitle(w.key, w.config)}</span>
-      <span class="cc-tools"><span class="cc-drag" title="Drag">⠿</span>
-        <button class="cc-remove" title="Remove">✕</button></span>
-    </div>
-    <div class="cc-body"><div class="cc-loading">Loading…</div></div>
-  </div>`;
-}
-
-function addItem(w){
-  const id = 'cc'+(uid++);
-  const el = grid.addWidget({x:w.x,y:w.y,w:w.w,h:w.h,
-    minW:(CATALOG[w.key]||{}).minW,minH:(CATALOG[w.key]||{}).minH,
-    content: cardShell(w), id});
-  el.dataset.key = w.key;
-  el.dataset.cfg = JSON.stringify(w.config||{});
-  el.querySelector('.cc-remove').onclick = () => { removeItem(el); };
-  loadWidget(el);
-  return el;
-}
-
-function removeItem(el){
-  const c = charts[el.getAttribute('gs-id')]; if(c){c.destroy();}
-  grid.removeWidget(el); scheduleSave();
-}
-
+/* ── board ── */
+const grid = GridStack.init({column:12, cellHeight:74, margin:0, float:true, handle:'.cc-drag', staticGrid:true},
+                            document.getElementById('grid'));
+const METRIC_TITLE={revenue:'Revenue',gross_margin:'Profit after ads',tacos:'TACoS',units:'Units',ppc:'Ad spend',cm:'Contribution margin'};
+function widgetTitle(key,cfg){ if(key==='kpi') return METRIC_TITLE[(cfg||{}).metric]||'KPI'; return (CATALOG[key]||{}).title||key; }
+function cardShell(w){ const spec=CATALOG[w.key]||{icon:'▦'};
+  return `<div class="cc-card"><div class="cc-head"><span class="cc-title"><span>${spec.icon||''}</span>${widgetTitle(w.key,w.config)}</span>
+    <span class="cc-tools"><span class="cc-drag" title="Drag">⠿</span><button class="cc-remove" title="Remove">✕</button></span></div>
+    <div class="cc-body"><div class="cc-loading">Loading…</div></div></div>`; }
+function addItem(w){ const id='cc'+(uid++);
+  const el = grid.addWidget({x:w.x,y:w.y,w:w.w,h:w.h,minW:(CATALOG[w.key]||{}).minW,minH:(CATALOG[w.key]||{}).minH,content:cardShell(w),id});
+  el.dataset.key=w.key; el.dataset.cfg=JSON.stringify(w.config||{});
+  el.querySelector('.cc-remove').onclick=()=>removeItem(el);
+  if(SCOPE) loadWidget(el); return el; }
+function removeItem(el){ const c=charts[el.getAttribute('gs-id')]; if(c) c.destroy(); grid.removeWidget(el); scheduleSave(); }
 async function loadWidget(el){
-  const key = el.dataset.key;
-  const cfg = Object.assign({}, JSON.parse(el.dataset.cfg||'{}'));
-  if (REGION && REGION !== 'all') cfg.marketplace = REGION;   // merge global region
-  const body = el.querySelector('.cc-body');
-  body.classList.remove('pad0'); body.innerHTML = '<div class="cc-loading">Loading…</div>';
-  try{
-    const r = await fetch(`/command-center/api/widget/?key=${encodeURIComponent(key)}&config=${encodeURIComponent(JSON.stringify(cfg))}`);
-    const d = await r.json();
-    (RENDER[key]||RENDER._default)(body, d, el);
-  }catch(e){ body.innerHTML = `<div class="cc-loading">Couldn’t load.</div>`; }
+  const key=el.dataset.key, body=el.querySelector('.cc-body');
+  body.classList.remove('pad0'); body.innerHTML='<div class="cc-loading">Loading…</div>';
+  try{ const r=await fetch(`/command-center/api/widget/?key=${encodeURIComponent(key)}&config=${encodeURIComponent(el.dataset.cfg||'{}')}&${qs()}`);
+       const d=await r.json(); if(d.error) return RENDER._default(body,d); (RENDER[key]||RENDER._default)(body,d,el); }
+  catch(e){ body.innerHTML='<div class="cc-loading">Couldn’t load.</div>'; }
 }
 function reloadAll(){ grid.getGridItems().forEach(loadWidget); }
+function chartIn(el, body, cfg){ const id=el.getAttribute('gs-id'); charts[id]&&charts[id].destroy();
+  body.classList.add('pad0'); body.innerHTML='<div style="position:relative;height:100%;padding:6px"><canvas></canvas></div>';
+  charts[id]=new Chart(body.querySelector('canvas'), cfg); }
+const SMALL={maintainAspectRatio:false,plugins:{legend:{labels:{boxWidth:10,font:{size:10}}}},
+  scales:{x:{grid:{display:false},ticks:{font:{size:10}}},y:{ticks:{font:{size:10}}}}};
 
-/* ── renderers ── */
 const RENDER = {
-  _default(body,d){
-    if(d.error){ body.innerHTML=`<div class="cc-loading" style="color:var(--cc-crit)">${d.error}</div>`; return; }
-    body.innerHTML = `<div class="cc-loading">Coming online next phase</div>`;
-  },
-  kpi(body,d,el){
-    if(d.error){ return RENDER._default(body,d); }
-    const good = d.delta_good==='down' ? (d.delta<=0) : (d.delta>=0);
-    const arrow = d.delta>=0?'▲':'▼';
-    const cls = good?'cc-up':'cc-dn';
-    const dv = Math.abs(d.delta||0).toFixed(d.delta_unit==='pt'?2:1)+(d.delta_unit||'%');
-    const id='sp'+el.getAttribute('gs-id');
-    body.innerHTML = `<div class="cc-kpi-lab">${d.label||''}</div>
-      <div class="cc-kpi-val">${fmt(d.value,d.format)}</div>
-      <span class="cc-delta ${cls}">${arrow} ${dv} <span style="color:var(--text3);font-weight:600">${d.delta_label||''}</span></span>
-      <canvas class="cc-spark" id="${id}"></canvas>`;
-    drawSpark(id, d.spark||[]);
-  },
-  revenue_trend(body,d,el){
-    if(d.error) return RENDER._default(body,d);
-    body.classList.add('pad0'); body.innerHTML='<canvas></canvas>';
-    lineChart(body.querySelector('canvas'), el, d.labels, d.data);
-  },
-  marketplace_split(body,d,el){
-    if(d.error) return RENDER._default(body,d);
-    const names={usa:'🇺🇸 USA',uk:'🇬🇧 UK',ae:'🇦🇪 UAE',sa:'🇸🇦 KSA',ca:'🇨🇦 CA',de:'🇩🇪 DE', fr:'🇫🇷 FR', it:'🇮🇹 IT', es:'🇪🇸 ES', nl:'🇳🇱 NL'};
-    body.innerHTML = `<div style="display:flex;gap:12px;align-items:center;height:100%">
-      <div style="width:110px"><canvas></canvas></div>
-      <div style="flex:1">${(d.slices||[]).map(s=>{
-        const pct=d.total? (s.revenue/d.total*100):0;
-        return `<div class="cc-row"><span>${names[s.mp]||s.mp}</span><b>${pct.toFixed(0)}%</b></div>`;}).join('')}</div></div>`;
-    donut(body.querySelector('canvas'), el, (d.slices||[]).map(s=>s.revenue));
-  },
-  scorecard(body,d,el){
-    if(d.error) return RENDER._default(body,d);
-    const names={usa:'🇺🇸 USA',uk:'🇬🇧 UK',ae:'🇦🇪 UAE',sa:'🇸🇦 KSA',ca:'🇨🇦 CA',de:'🇩🇪 DE', fr:'🇫🇷 FR', it:'🇮🇹 IT', es:'🇪🇸 ES', nl:'🇳🇱 NL'};
-    body.classList.add('pad0');
-    // GM here is contribution margin AFTER ad spend (sync.py: GM = CM − PPC),
-    // so it is the bottom line — there is no further "net" to subtract.
-    body.innerHTML = `<table><thead><tr><th>Market</th><th>Revenue</th><th>Units</th><th>PPC</th><th>TACoS</th>
-      <th title="Contribution margin after PPC">GM</th><th title="GM ÷ revenue">GM%</th></tr></thead>
-      <tbody>${(d.rows||[]).map(r=>`<tr><td>${names[r.mp]||r.mp}${
-          d.mixed_dates&&r.date?` <span style="color:var(--text3);font-size:10px">${r.date.slice(5)}</span>`:''}</td>
-        <td>${money(r.revenue,r.mp)}</td><td>${r.units.toLocaleString()}</td><td>${money(r.ppc,r.mp)}</td>
-        <td>${r.tacos.toFixed(1)}%</td>
-        <td class="${r.gm>=0?'cc-pos':'cc-neg'}">${money(r.gm,r.mp)}</td>
-        <td>${r.gm_pct.toFixed(1)}%</td></tr>`).join('')||'<tr><td colspan=7 style="color:var(--text3)">No data yet</td></tr>'}</tbody></table>`;
-  },
-  profit_alerts(body,d){
-    if(d.error) return RENDER._default(body,d);
-    const a=d.alerts||[];
-    body.innerHTML = a.length ? a.map(x=>`<div class="cc-alert a-${x.severity}"><div class="st"></div>
-      <div><h5>${x.title}</h5><p>${x.body||''}</p></div></div>`).join('')
-      : '<div class="cc-loading">No active alerts 🎉</div>';
-  },
-  walmart_mcf(body,d){
-    if(d.error) return RENDER._default(body,d);
-    const c=d.counts||{}; const g=(k)=>c[k]||0;
-    const items=[['MCF_CREATED','Created','chip-good'],['NEW','Pending','chip-warn'],
-      ['HOLD','Held','chip-warn'],['CANCELLED','Cancelled','chip-crit'],['COMPLETED','Completed','chip-good']];
-    body.innerHTML = items.filter(i=>g(i[0])).map(i=>`<div class="cc-row"><span>${i[1]}</span>
-      <span class="cc-chip ${i[2]}">${g(i[0])}</span></div>`).join('')||'<div class="cc-loading">No orders</div>';
-  },
-  data_freshness(body,d){
-    if(d.error) return RENDER._default(body,d);
-    const nm={sp_hourly:'PPC hourly (AMS)',orders:'Orders'};
-    body.innerHTML = (d.sources||[]).map(s=>`<div class="cc-row"><span>${nm[s.source]||s.source}</span>
-      <span class="cc-chip ${s.ok?'chip-good':'chip-crit'}">${s.latest?('T-'+s.lag):'—'}</span></div>`).join('')
-      || '<div class="cc-loading">No sync log</div>';
-  },
-  hourly_heatmap(body,d){
-    if(d.error) return RENDER._default(body,d);
-    const hrs=d.hours||[];
-    // null = no snapshot for that hour (partial day / sync gap). Only real
-    // numbers scale the colour ramp, otherwise missing hours would drag it.
-    const vals=hrs.filter(v=>v!=null);
-    const mx=Math.max(1,...vals);
-    const miss=(d.missing!=null)?d.missing:hrs.filter(v=>v==null).length;
-    const pend=d.pending||0;
-    const cells=hrs.map((v,h)=>{
-      const hr=(h%12===0?12:h%12)+(h<12?'a':'p');
-      if(v==null) return `<div class="cc-hcell cc-hcell-na" title="${hr} · no data yet"></div>`;
-      return `<div class="cc-hcell" title="${hr} · ${money(v,REGION!=='all'?REGION:null)}"
-                   style="opacity:${(0.12+(v/mx)*0.88).toFixed(2)}"></div>`;
-    }).join('');
-    // Separate "we have no data for an hour that already passed" (a real gap,
-    // worth flagging amber) from "the day isn't over yet" (just pending).
-    const cov = miss
-      ? `<span style="color:var(--crit-ink)">· ${miss} h missing</span>`
-      : (pend ? `<span style="color:var(--text3)">· ${24-pend}/24 h so far</span>`
-              : `<span style="color:var(--good-ink)">· all 24 h</span>`);
-    body.innerHTML = `<div style="font-size:11px;color:var(--text2);margin-bottom:2px">${d.metric||'Revenue'} by hour · ${d.date||'—'} ${cov}</div>
-      <div class="cc-heat">${cells}</div>
-      <div class="cc-hx"><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>11p</span></div>`;
-  },
-  top_skus(body,d){
-    if(d.error) return RENDER._default(body,d);
-    const rows=d.rows||[];
-    body.innerHTML = rows.length ? rows.map(r=>`<div class="cc-bar-row">
-      <div><div style="font-size:12px;font-weight:600">${r.sku}</div>
-      <div class="cc-track"><div class="cc-fill" style="width:${Math.max(4,r.pct).toFixed(0)}%"></div></div></div>
-      <b style="text-align:right;font-size:12px">${money(r.cm)}</b></div>`).join('')
-      : '<div class="cc-loading">No SKU data</div>';
-  },
-  ppc_vs_sales(body,d,el){
-    if(d.error) return RENDER._default(body,d);
-    body.classList.add('pad0'); body.innerHTML='<canvas></canvas>';
-    const id=el.getAttribute('gs-id'); charts[id]&&charts[id].destroy();
-    charts[id]=new Chart(body.querySelector('canvas'),{data:{labels:d.labels,datasets:[
+  _default(body,d){ body.innerHTML = d&&d.error ? `<div class="cc-loading" style="color:var(--cc-crit)">${esc(d.error)}</div>` : '<div class="cc-loading">No data</div>'; },
+  kpi(body,d,el){ const id='sp'+el.getAttribute('gs-id');
+    body.innerHTML=`<div class="cc-kpi-val">${fmtv(d.value,d.format)}</div>
+      <span>${badge(d.delta, d.delta_unit==='pt'?'pt':'pct', d.delta_good)} <span style="color:var(--text3);font-size:11px">${d.delta_label}</span></span>
+      <div style="height:34px;margin-top:8px"><canvas id="${id}"></canvas></div>`;
+    charts[id]&&charts[id].destroy();
+    charts[id]=new Chart(document.getElementById(id),{type:'line',data:{labels:(d.spark||[]).map((_,i)=>i),datasets:[{data:d.spark||[],
+      borderColor:'#007185',borderWidth:2,fill:true,backgroundColor:'rgba(0,113,133,.12)',tension:.35,pointRadius:0}]},
+      options:{maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{enabled:false}},scales:{x:{display:false},y:{display:false}}}}); },
+  revenue_trend(body,d,el){ chartIn(el,body,{type:'line',data:{labels:d.labels,datasets:[{label:'Revenue',data:d.data,borderColor:'#007185',
+      fill:true,backgroundColor:'rgba(0,113,133,.1)',tension:.3,pointRadius:0}]},options:{...SMALL,plugins:{legend:{display:false}}}}); },
+  marketplace_split(body,d){ body.innerHTML=(d.slices||[]).map(s=>{const p=d.total?s.revenue/d.total*100:0;
+      return `<div class="cc-bar-row"><div><div style="font-size:12px;font-weight:600">${s.flag} ${s.mp.toUpperCase()}</div>
+      <div class="cc-track"><div class="cc-fill" style="width:${Math.max(3,p).toFixed(0)}%"></div></div></div><b style="text-align:right;font-size:12px">${p.toFixed(0)}%</b></div>`;}).join('')||'<div class="cc-loading">No sales</div>'; },
+  scorecard(body,d){ body.classList.add('pad0');
+    body.innerHTML=`<table class="cc-mini"><tr><th>Market</th><th>Revenue</th><th>Units</th><th>Ad spend</th><th>TACoS</th><th>Profit</th><th>%</th></tr>${
+      (d.rows||[]).filter(r=>r.has_data).map(r=>`<tr><td>${r.flag} ${r.label}</td><td>${money(r.revenue)}</td><td>${num(r.units)}</td><td>${money(r.ppc)}</td>
+      <td>${pct(r.tacos)}</td><td class="${r.gm>=0?'cc-pos':'cc-neg'}">${money(r.gm)}</td><td>${pct(r.gm_pct)}</td></tr>`).join('')}</table>`; },
+  ppc_vs_sales(body,d,el){ chartIn(el,body,{data:{labels:d.labels,datasets:[
       {type:'bar',label:'Sales',data:d.sales,backgroundColor:'rgba(0,113,133,.85)',borderRadius:3,order:2},
-      {type:'bar',label:'PPC',data:d.ppc,backgroundColor:'rgba(255,153,0,.9)',borderRadius:3,order:2},
-      {type:'line',label:'TACoS',data:d.tacos,borderColor:'#C40000',borderWidth:2,pointRadius:0,yAxisID:'y1',order:1,tension:.3}]},
-      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{labels:{boxWidth:10,font:{size:10}}}},
-        scales:{x:{grid:{display:false},ticks:{font:{size:10},color:'#8A8A8A'}},
-          y:{grid:{color:'rgba(128,128,128,0.07)'},ticks:{font:{size:9},color:'#8A8A8A',callback:v=>curSym(REGION!=='all'?REGION:null)+(v/1000)+'k'}},
-          y1:{position:'right',grid:{display:false},ticks:{font:{size:9},color:'#8A8A8A',callback:v=>v+'%'}}}}});
-  },
-  ai_recs(body,d){
-    if(d.error) return RENDER._default(body,d);
-    const r=d.recs||[];
-    body.innerHTML = r.length ? r.map(x=>`<div class="cc-row"><span>${x.text}</span>
-      <span class="cc-chip chip-${x.tag}"> </span></div>`).join('')
-      : '<div class="cc-loading">No recommendations yet</div>';
-  },
-  container_timeline(body,d){
-    if(d.error) return RENDER._default(body,d);
-    const s=d.shipments||[];
-    // Negative days = ETA passed but not received yet, i.e. overdue — call it
-    // out rather than showing a quiet grey "(-20d)".
-    body.innerHTML = s.length ? s.map(x=>{
-      let tail='';
-      if(x.days!=null){
-        tail = x.days<0
-          ? ` <span style="color:var(--crit-ink);font-weight:600">${-x.days}d overdue</span>`
-          : ` <span style="color:var(--text3)">in ${x.days}d</span>`;
-      }
-      return `<div class="cc-row"><span>🚢 ${x.name}</span>
-        <span style="text-align:right">${x.eta?`<b>${x.eta}</b>`:'<span style="color:var(--text3)">no ETA</span>'}${tail}</span></div>`;
-    }).join('') : '<div class="cc-loading">No shipments in transit</div>';
-  },
-  inventory_risk(body,d){
-    if(d.error) return RENDER._default(body,d);
-    const r=d.rows||[];
-    body.innerHTML = r.length ? r.map(x=>`<div class="cc-row"><span>${x.sku}</span>
-      <span class="cc-chip ${x.available<=0?'chip-crit':(x.available<20?'chip-warn':'chip-good')}">${x.available} left</span></div>`).join('')
-      : '<div class="cc-loading">No stock data</div>';
-  },
-  cash_runway(body,d){
-    if(d.error) return RENDER._default(body,d);
-    const rec=d.recent||[];
-    body.innerHTML = `<div style="margin-bottom:8px"><div class="cc-kpi-lab">Payouts · last 30 days</div>
-      <div style="font-size:20px;font-weight:700;font-variant-numeric:tabular-nums">${money(d.total_30d)}</div></div>`
-      + (rec.map(p=>`<div class="cc-row"><span>${p.date}</span><b>${money(p.amount,p.mp)}</b></div>`).join('')
-         || '<div class="cc-loading">No payouts recorded</div>');
-  },
-  ba_share(body,d){
-    if(d.error) return RENDER._default(body,d);
-    const r=d.rows||[];
-    body.innerHTML = r.length ? r.map(x=>`<div class="cc-row"><span title="${x.query}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${x.query}</span>
-      <b>${x.share}%</b></div>`).join('')
-      : '<div class="cc-loading">No Brand-Analytics data yet</div>';
-  },
+      {type:'bar',label:'Ad spend',data:d.ppc,backgroundColor:'rgba(255,153,0,.9)',borderRadius:3,order:2},
+      {type:'line',label:'TACoS %',data:d.tacos,borderColor:'#C40000',pointRadius:0,yAxisID:'y1',order:1,tension:.3}]},
+      options:{...SMALL,scales:{...SMALL.scales,y:{ticks:{font:{size:9},callback:v=>money(v)}},y1:{position:'right',grid:{display:false},ticks:{font:{size:9},callback:v=>v+'%'}}}}}); },
+  top_skus(body,d){ const rows=d.rows||[]; body.innerHTML = rows.length ? rows.map(r=>`<div class="cc-bar-row">
+      <div><div style="font-size:12px;font-weight:600">${esc(r.sku)}</div><div class="cc-track"><div class="cc-fill" style="width:${Math.max(4,r.pct).toFixed(0)}%"></div></div></div>
+      <b style="text-align:right;font-size:12px">${money(r.cm)}</b></div>`).join('') : '<div class="cc-loading">No SKU data</div>'; },
+  hourly_heatmap(body,d){ const hrs=d.hours||[], vals=hrs.filter(v=>v!=null), mx=Math.max(1,...vals);
+    const cells=hrs.map((v,h)=>v==null?`<div class="cc-hcell cc-hcell-na" title="${h}:00 · no data"></div>`
+      :`<div class="cc-hcell" title="${h}:00 · ${money(v)}" style="opacity:${(0.12+Math.max(0,v)/mx*0.88).toFixed(2)}"></div>`).join('');
+    const cov = d.missing ? `<span style="color:var(--crit-ink)">· ${d.missing} h missing</span>` : (d.pending?`· ${24-d.pending}/24 h so far`:'· all 24 h');
+    body.innerHTML=`<div style="font-size:11px;color:var(--text2)">${d.metric} by hour · ${d.date} ${cov}</div><div class="cc-heat">${cells}</div>
+      <div class="cc-hx"><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>11p</span></div>`; },
+  profit_waterfall(body,d,el){ const st=d.steps||[]; let run=0; const base=[], bar=[], col=[];
+    st.forEach(s=>{ if(s.kind==='total'){ base.push(0); bar.push(s.value); run=s.value; col.push(s.value>=0?'#007185':'#C40000'); }
+      else { const nx=run+s.value; base.push(Math.min(run,nx)); bar.push(Math.abs(s.value)); run=nx; col.push(s.value>=0?'#067D62':'#E47911'); } });
+    chartIn(el,body,{type:'bar',data:{labels:st.map(s=>s.label),datasets:[{data:base,backgroundColor:'transparent',stack:'s'},
+      {data:bar,backgroundColor:col,stack:'s',borderRadius:2}]},
+      options:{maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{filter:i=>i.datasetIndex===1,
+        callbacks:{label:c=>`${st[c.dataIndex].label}: ${money(st[c.dataIndex].value)}`}}},
+        scales:{x:{stacked:true,grid:{display:false},ticks:{font:{size:10}}},y:{stacked:true,ticks:{font:{size:10},callback:v=>money(v)}}}}});
+    body.insertAdjacentHTML('afterbegin',`<div class="cc-sub" style="padding:6px 8px 0">Contribution ${pct(d.cm_pct)} · profit after ads ${pct(d.gm_pct)} · TACoS ${pct(d.tacos)}</div>`); },
+  period_comparison(body,d){ body.classList.add('pad0');
+    body.innerHTML=`<table class="cc-mini"><tr><th>Metric</th><th>Selected</th><th>Previous</th><th>Δ</th><th>Last year</th><th>Δ</th></tr>${
+      d.rows.map(r=>`<tr><td>${r.label}</td><td><b>${fmtv(r.cur,r.fmt)}</b></td><td>${d.has_prev?fmtv(r.prev,r.fmt):'–'}</td><td>${badge(r.d_prev,r.kind,r.good)}</td>
+      <td>${d.has_ly?fmtv(r.ly,r.fmt):'–'}</td><td>${badge(r.d_ly,r.kind,r.good)}</td></tr>`).join('')}</table>
+      <div class="cc-sub" style="padding:6px 8px">Previous ${d.prev[0]} → ${d.prev[1]} · last year ${d.ly[0]} → ${d.ly[1]}${d.has_ly?'':' (no data stored that far back)'}</div>`; },
+  top_movers(body,d){ const t=(rows,up)=>rows.length?rows.map(r=>`<tr><td title="${esc(r.sku)}">${esc(r.sku)}</td><td>${money(r.rev)}</td>
+      <td class="${up?'cc-pos':'cc-neg'}">${up?'+':''}${money(r.d_rev)}</td><td>${r.d_pct===null?'new':badge(r.d_pct,'pct','up')}</td></tr>`).join(''):'<tr><td colspan=4 style="color:var(--text3)">None</td></tr>';
+    body.innerHTML=`<div class="cc-sub">Revenue change vs ${d.vs}</div><table class="cc-mini"><tr><th>▲ Gaining</th><th>Revenue</th><th>Change</th><th></th></tr>${t(d.up,true)}
+      <tr><th>▼ Losing</th><th></th><th></th><th></th></tr>${t(d.down,false)}</table>`; },
+  organic_paid(body,d,el){ const id=el.getAttribute('gs-id');
+    body.innerHTML=`<div class="cc-two"><div><div class="cc-sub">Share of sales from ads</div><div class="cc-big">${pct(d.paid_share)}</div>
+      <div class="cc-sub">Organic ${money(d.organic)} · paid ${money(d.paid)}</div>
+      <table class="cc-mini">${(d.regions||[]).map(r=>`<tr><td>${r.flag} ${r.label}</td><td>${pct(r.paid_share)}</td></tr>`).join('')}</table></div>
+      <div style="height:170px"><canvas id="op${id}"></canvas></div></div>`;
+    charts['op'+id]&&charts['op'+id].destroy();
+    charts['op'+id]=new Chart(document.getElementById('op'+id),{type:'line',data:{labels:d.labels,datasets:[{label:'Paid share %',data:d.share_series,
+      borderColor:'#FF9900',tension:.3,pointRadius:0}]},options:{...SMALL,plugins:{legend:{display:false}}}}); },
+  ads_health(body,d){ const dp = d.execution_enabled ? (d.dry_run?'<span class="cc-chip chip-warn">Dayparting: test mode</span>':'<span class="cc-chip chip-good">Dayparting: live</span>')
+      : '<span class="cc-chip chip-crit">Dayparting: off</span>';
+    body.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <span class="cc-sub" style="margin:0">Ad spend ${money(d.total.ppc)} · ACoS ${pct(d.total.acos)} · TACoS ${pct(d.total.tacos)}</span>${dp}</div>
+      <table class="cc-mini"><tr><th>Market</th><th>Ad spend</th><th>ACoS</th><th>TACoS</th><th>ROAS</th><th title="Campaigns that hit 100% of budget in the last 24h">Out of budget</th><th>Dayparting</th></tr>${
+      (d.rows||[]).map(r=>`<tr><td>${r.flag} ${r.label}</td><td>${money(r.ppc)}</td><td>${pct(r.acos)}</td><td>${pct(r.tacos)}</td><td>${r.roas??'–'}</td>
+      <td>${r.budget_out?`<span class="cc-chip chip-warn">${r.budget_out}</span>`:'0'}</td>
+      <td>${r.dp_active?r.dp_active+' active':'–'}${r.dp_failed?` <span class="cc-chip chip-crit">${r.dp_failed} failed</span>`:''}</td></tr>`).join('')}</table>
+      <div class="cc-sub" style="margin-top:6px"><a href="/dayparting/">Open Dayparting →</a></div>`; },
+  traffic(body,d){ body.innerHTML = d.has_traffic ? `<div class="cc-sub">${num(d.sessions)} sessions · conversion ${pct(d.cvr)}</div>
+      <table class="cc-mini"><tr><th>Market</th><th>Sessions</th><th>Δ</th><th>Page views</th><th>Conversion</th><th>Δ</th><th>Latest day</th></tr>${
+      d.rows.map(r=>`<tr><td>${r.flag} ${r.label}</td><td>${num(r.sessions)}</td><td>${badge(r.d_sessions,'pct','up')}</td><td>${num(r.page_views)}</td>
+      <td>${pct(r.cvr)}</td><td>${badge(r.d_cvr,'pt','up')}</td><td>${r.latest||'–'}</td></tr>`).join('')}</table><div class="cc-sub" style="margin-top:6px">${d.note}</div>`
+      : `<div class="cc-loading" style="text-align:center">No traffic data for these dates yet.<br>${d.note}</div>`; },
+  todays_pace(body,d){ const t=d.total||{};
+    body.innerHTML=`<div class="cc-two" style="margin-bottom:6px"><div><div class="cc-sub">Today so far</div><div class="cc-big">${money(t.so_far)}</div></div>
+      <div><div class="cc-sub">Pace vs typical</div><div class="cc-big ${t.pace>=100?'cc-up':'cc-dn'}">${pct(t.pace,0)}</div></div></div>
+      <table class="cc-mini"><tr><th>Market</th><th>Local hour</th><th>So far</th><th>Typical by now</th><th>Pace</th><th>Projected day</th></tr>${
+      (d.rows||[]).map(r=>`<tr><td>${r.flag} ${r.label}</td><td>${r.hour}:00</td><td>${money(r.so_far)}</td><td>${money(r.typical)}</td>
+      <td class="${r.pace>=100?'cc-pos':'cc-neg'}">${pct(r.pace,0)}</td><td>${money(r.projected)}</td></tr>`).join('')}</table>
+      <div class="cc-sub" style="margin-top:6px">${d.basis}. Always live, whatever dates are selected.</div>`; },
+  stock_cover(body,d){ body.innerHTML=(d.pools||[]).map(p=> p.error ? `<div class="cc-pool">${p.flag} ${p.label}: <span style="color:var(--cc-crit)">${esc(p.error)}</span></div>` :
+      `<div class="cc-pool"><div style="display:flex;justify-content:space-between"><b>${p.flag} ${p.label} pool</b>
+      <span><span class="cc-chip chip-crit">${p.critical} critical</span> <span class="cc-chip chip-warn">${p.warning} warning</span> <span class="cc-chip chip-good">${p.excess} excess</span></span></div>
+      <div class="cc-sub" style="margin:2px 0">Lead time ${p.lead_days} days (ship ${p.ship_lead_days})</div>${
+      (p.at_risk||[]).map(r=>`<div class="cc-row"><span>${esc(r.sku)}</span><span>${r.cov_amazon??'–'}d at Amazon · ${r.total_cov??'–'}d total${r.stockout_date?' · out '+r.stockout_date:''}${r.order_overdue?' <span class="cc-chip chip-crit">order overdue</span>':''}</span></div>`).join('')}</div>`).join('')
+      + '<div class="cc-sub"><a href="/planning/">Open Inventory Planner →</a></div>'; },
+  profit_alerts(body,d){ const a=d.alerts||[]; body.innerHTML = a.length ? a.map(x=>`<div class="cc-alert a-${x.severity}"><div class="st"></div>
+      <div><h5>${esc(x.title)}${x.mp?' · '+x.mp.toUpperCase():''}</h5><p>${esc(x.body)}</p></div></div>`).join('') : '<div class="cc-loading">No open alerts</div>'; },
+  walmart_mcf(body,d){ const c=d.counts||{}; const items=[['MCF_CREATED','Created','chip-good'],['NEW','Pending','chip-warn'],
+      ['HOLD','Held','chip-warn'],['CANCELLED','Cancelled','chip-crit'],['COMPLETED','Completed','chip-good']];
+    body.innerHTML = items.filter(i=>c[i[0]]).map(i=>`<div class="cc-row"><span>${i[1]}</span><span class="cc-chip ${i[2]}">${c[i[0]]}</span></div>`).join('')||'<div class="cc-loading">No orders</div>'; },
+  data_freshness(body,d){ const nm={sp_hourly:'PPC hourly',orders:'Orders'};
+    body.innerHTML=(d.sources||[]).map(s=>`<div class="cc-row"><span>${nm[s.source]||s.source}</span><span class="cc-chip ${s.ok?'chip-good':'chip-crit'}">${s.latest?('T-'+s.lag):'—'}</span></div>`).join('')||'<div class="cc-loading">No sync log</div>'; },
+  ai_recs(body,d){ const r=d.recs||[]; body.innerHTML = r.length ? r.map(x=>`<div class="cc-row"><span>${esc(x.text)}</span><span class="cc-chip chip-${x.tag}"> </span></div>`).join('') : '<div class="cc-loading">No recommendations yet</div>'; },
+  container_timeline(body,d){ const s=d.shipments||[]; body.innerHTML = s.length ? s.map(x=>`<div class="cc-row"><span>🚢 ${esc(x.name)}</span><span>${x.eta?`<b>${x.eta}</b>`:'no ETA'}${
+      x.days==null?'':(x.days<0?` <span style="color:var(--crit-ink);font-weight:600">${-x.days}d overdue</span>`:` <span style="color:var(--text3)">in ${x.days}d</span>`)}</span></div>`).join('') : '<div class="cc-loading">No shipments in transit</div>'; },
+  inventory_risk(body,d){ const r=d.rows||[]; body.innerHTML = r.length ? r.map(x=>`<div class="cc-row"><span>${esc(x.sku)}</span>
+      <span class="cc-chip ${x.available<=0?'chip-crit':(x.available<20?'chip-warn':'chip-good')}">${x.available} left</span></div>`).join('') : '<div class="cc-loading">No stock data</div>'; },
+  cash_runway(body,d){ const rec=d.recent||[]; body.innerHTML=`<div class="cc-sub">Payouts · last 30 days</div><div class="cc-big">${money(d.total_30d, ST.region!=='all'?ST.region:'usa')}</div>`
+      + (rec.map(p=>`<div class="cc-row"><span>${p.date} · ${p.mp.toUpperCase()}</span><b>${money(p.amount,p.mp)}</b></div>`).join('')||'<div class="cc-loading">No payouts recorded</div>'); },
+  ba_share(body,d){ const r=d.rows||[]; body.innerHTML = r.length ? r.map(x=>`<div class="cc-row"><span>${esc(x.query)}</span><b>${x.share}%</b></div>`).join('') : '<div class="cc-loading">No Brand-Analytics data yet</div>'; },
 };
 
-/* ── chart helpers (reuse app's Chart.js) ── */
-function drawSpark(id,pts){
-  const cv=document.getElementById(id); if(!cv||!pts.length) return;
-  charts[id] && charts[id].destroy();
-  charts[id]=new Chart(cv,{type:'line',data:{labels:pts.map((_,i)=>i),
-    datasets:[{data:pts,borderColor:'#007185',borderWidth:2,fill:true,
-      backgroundColor:'rgba(0,113,133,.12)',tension:.35,pointRadius:0}]},
-    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{enabled:false}},
-      scales:{x:{display:false},y:{display:false}}}});
-}
-function lineChart(cv,el,labels,data){
-  const id=el.getAttribute('gs-id'); charts[id]&&charts[id].destroy();
-  charts[id]=new Chart(cv,{type:'line',data:{labels,datasets:[{data,borderColor:'#007185',
-    borderWidth:2.2,fill:true,backgroundColor:'rgba(0,113,133,.10)',tension:.3,pointRadius:0}]},
-    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
-      scales:{x:{grid:{display:false},ticks:{maxTicksLimit:6,font:{size:10},color:'#8A8A8A'}},
-              y:{grid:{color:'rgba(128,128,128,0.07)'},ticks:{font:{size:10},color:'#8A8A8A',
-                 callback:v=>curSym(REGION!=='all'?REGION:null)+(v/1000)+'k'}}}}});
-}
-function donut(cv,el,vals){
-  const id=el.getAttribute('gs-id'); charts[id]&&charts[id].destroy();
-  charts[id]=new Chart(cv,{type:'doughnut',data:{datasets:[{data:vals,
-    backgroundColor:['#007185','#FF9900','#067D62','#8A8A8A','#232F3E','#C40000'],borderWidth:0}]},
-    options:{responsive:true,maintainAspectRatio:false,cutout:'66%',plugins:{legend:{display:false}}}});
-}
-
-/* ── save / edit / add ── */
-let saveT=null;
-function currentLayout(){
-  return grid.getGridItems().map(el=>{const n=el.gridstackNode;
-    return {key:el.dataset.key,x:n.x,y:n.y,w:n.w,h:n.h,config:JSON.parse(el.dataset.cfg||'{}')};});
-}
-let ccReady=false;   // true once the initial render has settled — see bottom
-function ccHint(){
-  return editing ? 'Edit mode — drag to move, pull corners to resize, ✕ to remove'
-                 : 'Your personal Command Center · drag & resize in Edit mode';
-}
-function scheduleSave(){
-  if(!ccReady) return;               // ignore events from the initial populate
-  clearTimeout(saveT); saveT=setTimeout(saveLayout,700);
-}
-async function saveLayout(){
-  const st=document.getElementById('ccStatus'); st.textContent='Saving…';
-  try{
-    await fetch('/command-center/api/layout/save/',{method:'POST',
-      headers:{'Content-Type':'application/json','X-CSRFToken':CSRF_TOKEN},
-      body:JSON.stringify({layout:currentLayout()})});
-    st.textContent='All changes saved ✓';
-    // Transient confirmation, not a permanent banner.
-    clearTimeout(window._ccHintT);
-    window._ccHintT=setTimeout(function(){ st.textContent=ccHint(); },2500);
-  }catch(e){ st.textContent='Save failed'; }
-}
+/* ── save / edit / add (unchanged behaviour) ── */
+let saveT=null, ccReady=false, editing=false;
+function currentLayout(){ return grid.getGridItems().map(el=>{const n=el.gridstackNode;
+  return {key:el.dataset.key,x:n.x,y:n.y,w:n.w,h:n.h,config:JSON.parse(el.dataset.cfg||'{}')};}); }
+function ccHint(){ return editing ? 'Edit mode: drag to move, pull corners to resize, ✕ to remove' : 'Drag & resize in Edit mode'; }
+function scheduleSave(){ if(!ccReady) return; clearTimeout(saveT); saveT=setTimeout(saveLayout,700); }
+async function saveLayout(){ const st=document.getElementById('ccStatus'); st.textContent='Saving…';
+  try{ await fetch('/command-center/api/layout/save/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF_TOKEN},
+       body:JSON.stringify({layout:currentLayout()})}); st.textContent='Saved ✓';
+       clearTimeout(window._ccHintT); window._ccHintT=setTimeout(()=>{st.textContent=ccHint();},2500); }
+  catch(e){ st.textContent='Save failed'; } }
 grid.on('change added removed resizestop dragstop', scheduleSave);
-
-let editing=false;
-document.getElementById('ccEdit').onclick=function(){
-  editing=!editing; grid.setStatic(!editing);
+document.getElementById('ccEdit').onclick=function(){ editing=!editing; grid.setStatic(!editing);
   document.getElementById('grid').classList.toggle('editing',editing);
   this.classList.toggle('btn-primary',editing); this.classList.toggle('btn-secondary',!editing);
-  this.innerHTML = editing?'✓ Done':'⧉ Edit layout';
-  clearTimeout(window._ccHintT);
-  document.getElementById('ccStatus').textContent = ccHint();
-};
-
-// drawer
+  this.innerHTML = editing?'✓ Done':'⧉ Edit layout'; document.getElementById('ccStatus').textContent=ccHint(); };
 function openD(){document.getElementById('ccDrawer').classList.add('open');document.getElementById('ccScrim').classList.add('open');}
 function closeD(){document.getElementById('ccDrawer').classList.remove('open');document.getElementById('ccScrim').classList.remove('open');}
-document.getElementById('ccAdd').onclick=openD;
-document.getElementById('ccAdd2').onclick=openD;
-document.getElementById('ccScrim').onclick=closeD;
-document.querySelectorAll('.cc-wopt').forEach(o=>o.onclick=function(){
-  const key=this.dataset.key, spec=CATALOG[key]||{};
-  addItem({key,x:0,y:1000,w:+this.dataset.w||spec.w||3,h:+this.dataset.h||spec.h||2,config:(spec.config||{})});
-  scheduleSave(); closeD();
-});
+document.getElementById('ccAdd').onclick=openD; document.getElementById('ccAdd2').onclick=openD; document.getElementById('ccScrim').onclick=closeD;
+document.querySelectorAll('.cc-wopt').forEach(o=>o.onclick=function(){ const key=this.dataset.key, spec=CATALOG[key]||{};
+  addItem({key,x:0,y:1000,w:+this.dataset.w||spec.w||3,h:+this.dataset.h||spec.h||2,config:(spec.config||{})}); scheduleSave(); closeD(); });
 document.getElementById('ccReset').onclick=async function(){
-  if(!await ixConfirm('Restore the default layout? Your arrangement will be replaced.'))return;
-  const r=await fetch('/command-center/api/layout/reset/',{method:'POST',
-    headers:{'X-CSRFToken':CSRF_TOKEN}}); const d=await r.json();
-  grid.removeAll(); Object.values(charts).forEach(c=>c.destroy());
-  (d.layout||[]).forEach(addItem);
-};
+  if(!await ixConfirm('Restore the default board? Your arrangement will be replaced.')) return;
+  const r=await fetch('/command-center/api/layout/reset/',{method:'POST',headers:{'X-CSRFToken':CSRF_TOKEN}}); const d=await r.json();
+  grid.removeAll(); Object.values(charts).forEach(c=>c.destroy()); (d.layout||[]).forEach(addItem); };
 
-// ── Region selector (app-wide sticky via shared localStorage key) ──
-(function(){
-  const box=document.getElementById('ccRegion');
-  box.querySelectorAll('.mp-btn').forEach(b=>{
-    b.classList.toggle('active', b.dataset.mp===REGION);
-    b.onclick=()=>{ REGION=b.dataset.mp; localStorage.setItem('ix_region',REGION);
-      box.querySelectorAll('.mp-btn').forEach(x=>x.classList.toggle('active',x===b));
-      reloadAll(); };
-  });
-})();
-
-// initial render. Populating the grid fires Gridstack's 'added'/'change'
-// events, which would otherwise trigger a save — and leave "All changes
-// saved ✓" on screen — on every page load without the user touching anything.
+/* ── start ── */
+paintFilter(); syncUrl();
 LAYOUT.forEach(addItem);
-setTimeout(function(){ ccReady = true; }, 900);
+loadSummary().then(reloadAll);
+setTimeout(()=>{ ccReady=true; }, 900);
 </script>
 {% endblock %}

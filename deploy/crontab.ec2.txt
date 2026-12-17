@@ -61,6 +61,10 @@ MAILTO=""
 5 * * * *    cd $APP && $PYTHON $MANAGE sync_ads_settings                     >> $LOG/dayparting.log 2>&1
 */15 * * * * cd $APP && $PYTHON $MANAGE poll_budget_usage                     >> $LOG/dayparting.log 2>&1
 20 4 * * *   cd $APP && $PYTHON $MANAGE sync_budget_rules                     >> $LOG/dayparting.log 2>&1
+
+# Business Reports traffic (sessions, page views, conversion) → DailyMetric, for
+# the Command Center. Amazon publishes ~2 days late and restates, so re-pull 10 days.
+35 6 * * *   cd $APP && $PYTHON $MANAGE sync_sales_traffic --days 10            >> $LOG/sales_traffic.log 2>&1
 40 5 * * *   cd $APP && $PYTHON $MANAGE recommend_dayparting --min-spend 50    >> $LOG/dayparting.log 2>&1
 # Dayparting Phase 3: apply active schedules each local hour (retries at :22/:42 only after a failed run).
 2,22,42 * * * * cd $APP && $PYTHON $MANAGE run_dayparting                  >> $LOG/dayparting.log 2>&1

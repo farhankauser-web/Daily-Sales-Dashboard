@@ -618,6 +618,49 @@ class SPAPIClient:
     class BAQuotaExceeded(RuntimeError):
         pass
 
+    # ── REPORTS API: Sales & Traffic (Business Reports) by date ─────────────
+    REPORT_TYPE_SALES_TRAFFIC = 'GET_SALES_AND_TRAFFIC_REPORT'
+
+    def fetch_sales_traffic_by_date(self, start: str, end: str, max_wait_seconds: int = 300) -> dict:
+        """
+        Business Reports sessions / page views / unit session % per day for this
+        marketplace (salesAndTrafficByDate). start/end are YYYY-MM-DD in the
+        marketplace's own calendar. Returns {'status', 'rows': [...], 'report_id'}.
+        Amazon publishes traffic ~48h late and restates it, so callers re-pull a
+        trailing window.
+        """
+        body = {
+            'reportType': self.REPORT_TYPE_SALES_TRAFFIC,
+            'marketplaceIds': [self.mp_id],
+            'dataStartTime': f'{start}T00:00:00Z',
+            'dataEndTime': f'{end}T23:59:59Z',
+            'reportOptions': {'dateGranularity': 'DAY', 'asinGranularity': 'PARENT'},
+        }
+        resp = requests.post(f'{self.endpoint}/reports/2021-06-30/reports',
+                             headers=self._headers(), json=body, timeout=20)
+        if resp.status_code == 429:
+            time.sleep(65)
+            resp = requests.post(f'{self.endpoint}/reports/2021-06-30/reports',
+                                 headers=self._headers(), json=body, timeout=20)
+        if not resp.ok:
+            return {'status': f'CREATE_FAILED: {_extract_http_error_detail(resp)}', 'rows': [], 'report_id': None}
+        report_id = resp.json()['reportId']
+        deadline, status = time.time() + max_wait_seconds, 'IN_QUEUE'
+        while time.time() < deadline:
+            meta = self.get_report_status(report_id)
+            status = meta.get('processingStatus', '')
+            if status == 'DONE':
+                doc = self.get_report_document_meta(meta['reportDocumentId'])
+                r = requests.get(doc['url'], timeout=90)
+                r.raise_for_status()
+                data = json.loads(self._decompress_if_needed(r.content, doc.get('compressionAlgorithm') or '')
+                                  .decode('utf-8-sig', errors='replace'))
+                return {'status': 'DONE', 'rows': data.get('salesAndTrafficByDate') or [], 'report_id': report_id}
+            if status in ('CANCELLED', 'FATAL'):
+                return {'status': status, 'rows': [], 'report_id': report_id}
+            time.sleep(5)
+        return {'status': f'PENDING ({status})', 'rows': [], 'report_id': report_id}
+
     # ── REPORTS API: Brand-Analytics generic submit/poll ────────────────────
     def submit_ba_report(
         self,
