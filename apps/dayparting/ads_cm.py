@@ -89,10 +89,10 @@ class CMClient:
             return r.json() if r.content else {}
         raise CMError(f'{method} {path}: gave up after {tries} tries')
 
-    def _list_v3(self, path: str, ct: str, key: str, body: dict) -> list[dict]:
+    def _list_v3(self, path: str, ct: str, key: str, body: dict, page: int = 1000) -> list[dict]:
         out, token = [], None
         while True:
-            b = dict(body, maxResults=1000)
+            b = dict(body, maxResults=page)
             if token:
                 b['nextToken'] = token
             j = self.request('POST', path, ct=ct, body=b)
@@ -113,15 +113,26 @@ class CMClient:
             start += 100
 
     # ── campaigns ───────────────────────────────────────────────────────
-    def campaigns(self) -> list[dict]:
+    def campaigns(self) -> tuple[list[dict], list[str]]:
+        """(campaigns, failed ad products). One failing type never blocks the others."""
         live = {'stateFilter': {'include': LIVE_STATES}}
-        rows = [norm_sp_campaign(c) for c in
-                self._list_v3('/sp/campaigns/list', CT['sp_campaign'], 'campaigns', live)]
-        rows += [norm_sb_campaign(c) for c in
-                 self._list_v3('/sb/v4/campaigns/list', CT['sb_campaign'], 'campaigns', live)]
-        rows += [norm_sd_campaign(c) for c in
-                 self._list_offset('/sd/campaigns', 'stateFilter=enabled,paused')]
-        return rows
+        jobs = {
+            'sp': lambda: [norm_sp_campaign(c) for c in
+                           self._list_v3('/sp/campaigns/list', CT['sp_campaign'], 'campaigns', live)],
+            # SB v4 list pages are capped at 100 (confirmed 2026-12-17)
+            'sb': lambda: [norm_sb_campaign(c) for c in
+                           self._list_v3('/sb/v4/campaigns/list', CT['sb_campaign'], 'campaigns', live, page=100)],
+            'sd': lambda: [norm_sd_campaign(c) for c in
+                           self._list_offset('/sd/campaigns', 'stateFilter=enabled,paused')],
+        }
+        rows, failed = [], []
+        for ap, fn in jobs.items():
+            try:
+                rows.extend(fn())
+            except CMError as e:
+                logger.warning('campaign list %s failed: %s', ap, e)
+                failed.append(f'{ap}: {e}')
+        return rows, failed
 
     # ── bids ────────────────────────────────────────────────────────────
     def bid_entities(self) -> tuple[list[dict], list[str]]:

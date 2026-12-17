@@ -102,11 +102,15 @@ def _eid(o) -> str:
 def sync_settings(mp: str, client, now=None, bids: bool = True) -> dict:
     now = now or timezone.now()
     out = {}
-    camps = client.campaigns()
+    camps, failed = client.campaigns()
+    ok_products = [ap for ap in ('sp', 'sb', 'sd') if not any(f.startswith(ap + ':') for f in failed)]
     out['campaigns'] = _diff_and_save(
         AdsCampaign, mp, camps, ('marketplace', 'campaign_id'),
         ('ad_product',) + CAMPAIGN_FIELDS, TRACKED_CAMPAIGN, lambda o: 'campaign', now,
-        {'marketplace': mp})
+        # a type whose list call failed is left untouched, never marked archived
+        {'marketplace': mp, 'ad_product__in': ok_products})
+    if failed:
+        out['campaign_errors'] = failed
     if bids:
         ents, errors = client.bid_entities()
         out['bids'] = _diff_and_save(
