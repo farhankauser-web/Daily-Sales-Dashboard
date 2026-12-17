@@ -15,6 +15,7 @@ urlpatterns = [
     path('api-config/',include('apps.amazon_api.urls',  namespace='amazon_api')),
     path('walmart/',   include('apps.walmart_mcf.urls', namespace='walmart_mcf')),
     path('atlas/',     include('apps.atlas.urls',       namespace='atlas')),
+    path('dayparting/', include('apps.dayparting.urls', namespace='dayparting')),
     path('planning/',  include('apps.inventory_planning.urls',
                                namespace='inventory_planning')),
     path('',           include('apps.core.urls',        namespace='core')),

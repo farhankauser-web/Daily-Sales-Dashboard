@@ -1,0 +1,103 @@
+{% extends "base/base.html" %}
+{% block title %}Dayparting · {{ campaign.name|default:campaign_id }}{% endblock %}
+{% block nav_dayparting %}active{% endblock %}
+{% block page_title %}<a href="{% url 'dayparting:overview' %}?mp={{ marketplace }}&days={{ days }}" style="color:inherit">Dayparting</a> · {{ campaign.name|default:campaign_id }}{% endblock %}
+
+{% block topbar_controls %}
+<div class="date-bar">
+  {% for d in day_options %}
+  <a class="date-btn {% if d == days %}active{% endif %}" href="?days={{ d }}">{{ d }} days</a>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block content %}
+{% include "dayparting/_shared.html" %}
+<div class="dp-wrap">
+  <p class="dp-sub" id="dpWindow">Loading…</p>
+  <div class="kpi-grid" id="dpKpis"></div>
+
+  <div class="dp-row" style="align-items:stretch">
+    <div class="dp-card" style="flex:1;min-width:300px">
+      <h3>Settings on Amazon</h3><p class="dp-sub" id="dpSynced"></p>
+      <table class="dp-tbl" id="dpSettings"></table>
+    </div>
+    <div class="dp-card" style="flex:1;min-width:300px">
+      <h3>Bids</h3><p class="dp-sub">Keywords, targets and ad-group default bids Pulse could multiply (archived excluded).</p>
+      <table class="dp-tbl" id="dpBids"></table>
+    </div>
+  </div>
+
+  <div class="dp-card">
+    <div class="dp-row" style="justify-content:space-between">
+      <div><h3>Performance by day and hour</h3>
+        <p class="dp-sub">Marketplace local time. Faded, hatched cells have under 30 clicks.</p></div>
+      <label class="dp-sub" style="margin:0">Colour by <select class="dp-sel" id="dpMetric" onchange="dpDraw()"></select></label>
+    </div>
+    <div class="dp-hm" id="dpHeat"></div>
+    <div style="height:14px"></div>
+    <div class="dp-hm" id="dpHeatAll"></div>
+  </div>
+
+  <div class="dp-card">
+    <h3>ROAS by placement and hour</h3><p class="dp-sub">From 9 Dec 2026, when placement data became complete.</p>
+    <div style="height:220px"><canvas id="dpPlc"></canvas></div>
+  </div>
+
+  <div class="dp-card">
+    <h3>Change history</h3>
+    <p class="dp-sub">Every change Pulse's hourly sync has seen on this campaign, and who made it.</p>
+    <table class="dp-tbl" id="dpChanges"></table>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let DATA = null, CH = null;
+const msel = document.getElementById('dpMetric');
+Object.entries(DP_METRICS).forEach(([k,v])=>{ const o=document.createElement('option'); o.value=k; o.textContent=v; msel.appendChild(o); });
+const money = v => v===null||v===undefined ? '–' : Number(v).toLocaleString(undefined,{maximumFractionDigits:2});
+const SRC = {pulse:['Pulse','good'], manual:['Outside Pulse','warn'], first_seen:['First seen','']};
+
+async function load(){
+  DATA = await dpGet(`{% url 'dayparting:api_campaign' marketplace campaign_id %}?days={{ days }}`);
+  const t = DATA.totals;
+  document.getElementById('dpWindow').textContent = `${DATA.start} to ${DATA.end} · ${t.days} days with activity`;
+  document.getElementById('dpKpis').innerHTML = [['Spend',money(t.cost),'blue'],['Sales',money(t.sales),'green'],['ROAS',t.roas??'–','gold'],
+     ['ACoS',t.acos!==null?t.acos+'%':'–','red'],['CVR',t.cvr!==null?t.cvr+'%':'–','cyan'],['Clicks',t.clicks,'navy']]
+     .map(([l,v,c])=>`<div class="kpi-card ${c}"><div class="kpi-label">${l}</div><div class="kpi-val">${v}</div></div>`).join('');
+  const s = DATA.settings;
+  if(!s){ document.getElementById('dpSettings').innerHTML = '<tr><td>Not synced from Amazon yet.</td></tr>'; }
+  else {
+    document.getElementById('dpSynced').textContent = `Read from Amazon ${new Date(s.synced_at).toLocaleString()} · last change ${s.last_change_at? new Date(s.last_change_at).toLocaleString():'–'} (${(SRC[s.last_change_source]||['–'])[0]})`;
+    const bo = DATA.budget_out;
+    const rows = [['Type', s.ad_product.toUpperCase()], ['State', s.state], ['Daily budget', money(s.budget)],
+      ['Budget ran out', bo.days_observed? `${bo.days_out} of ${bo.days_observed} days${bo.median_out_hour!==null? ' · usually ~'+bo.median_out_hour+':00':''}` : 'no polls yet'],
+      ['Bidding strategy', s.strategy||'–'], ['Top of search', s.placement_top!==null? s.placement_top+'%':'–'],
+      ['Rest of search', s.placement_rest!==null? s.placement_rest+'%':'–'], ['Product pages', s.placement_product!==null? s.placement_product+'%':'–'],
+      ['Audience adjustments', (s.audience_adjustments||[]).map(a=>'+'+a.percentage+'%').join(', ')||'none'],
+      ['Runs', `${s.start_date||'–'} → ${s.end_date||'no end date'}`]];
+    document.getElementById('dpSettings').innerHTML = rows.map(([a,b])=>`<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+  }
+  document.getElementById('dpBids').innerHTML = '<tr><th>Kind</th><th>State</th><th>Count</th><th>Avg bid</th><th>Range</th></tr>' +
+    (DATA.bids.map(b=>`<tr><td>${b.entity_type}</td><td>${b.state}</td><td>${b.n}</td><td>${money(b.avg)}</td><td>${money(b.lo)}–${money(b.hi)}</td></tr>`).join('') || '<tr><td colspan=5>None synced yet.</td></tr>');
+  document.getElementById('dpChanges').innerHTML = '<tr><th>When</th><th>What</th><th>Field</th><th>From</th><th>To</th><th>By</th></tr>' +
+    (DATA.changes.map(c=>{ const s=SRC[c.source]||[c.source,'']; return `<tr><td>${new Date(c.observed_at).toLocaleString()}</td><td>${c.entity_type} ${c.entity_type==='campaign'?'':c.entity_id}</td><td>${c.field}</td><td>${c.old_value}</td><td>${c.new_value}</td><td><span class="dp-pill ${s[1]}">${s[0]}</span></td></tr>`;}).join('') || '<tr><td colspan=6>No changes seen yet.</td></tr>');
+  dpDraw(); plc();
+}
+function dpDraw(){ if(!DATA) return; const m=msel.value, ref=DATA.totals[m];
+  dpHeatmap(document.getElementById('dpHeat'), DATA.grid, m, ref);
+  dpHeatmap(document.getElementById('dpHeatAll'), DATA.hours, m, ref); }
+function plc(){
+  const labels=[...Array(24).keys()].map(h=>h+':00'), names={top:'Top of search',rest:'Rest of search',product:'Product pages',other:'Other'};
+  const cols={top:'#067D62',rest:'#007185',product:'#FF9900',other:'#8D9096'}, by={};
+  DATA.placements.forEach(x=>{ (by[x.p]=by[x.p]||{})[x.h]=x; });
+  if(CH) CH.destroy();
+  CH = new Chart(document.getElementById('dpPlc'),{type:'line',data:{labels,datasets:Object.keys(by).map(p=>({label:names[p]||p,
+     data:labels.map((_,h)=>by[p][h]?by[p][h].roas:null),borderColor:cols[p],spanGaps:true,tension:.3}))},
+     options:{maintainAspectRatio:false,interaction:{mode:'index',intersect:false},scales:{y:{title:{display:true,text:'ROAS'}}}}});
+}
+load();
+</script>
+{% endblock %}

@@ -54,6 +54,9 @@ class Command(BaseCommand):
                             help='Process a local Parquet file (repeatable).')
         parser.add_argument('--prune', action='store_true',
                             help='Delete ledger rows older than AMS_V2_LEDGER_DAYS.')
+        parser.add_argument('--force', action='store_true',
+                            help='Re-apply records whose version equals the stored one '
+                                 '(re-reading files after a new column was added).')
         parser.add_argument('--dry-run', action='store_true',
                             help='Parse and count only: no DB writes, no SQS deletes.')
 
@@ -74,6 +77,7 @@ class Command(BaseCommand):
     def _run(self, o):
         t0 = time.time()
         self.dry = o['dry_run']
+        self.force = o['force']
         self.profiles = ams_v2.profile_marketplace_map()
         if not self.profiles:
             raise CommandError('No ads_profile_id configured on any AmazonAPIConfig.')
@@ -100,7 +104,7 @@ class Command(BaseCommand):
         msg = (f"✓ ams_v2: msgs={t['messages']} files={t['files']} rows={t['rows']} "
                f"kept={t['kept']} deleted={t['deleted']} upserted={t['upserted']} "
                f"failed_files={t['failed']} daily_rows={t['daily_rows']} "
-               f"hourly_rows={t['hourly_rows']} ff_days={t['ff_days']} "
+               f"hourly_rows={t['hourly_rows']} campaign_hourly_rows={t['campaign_hourly_rows']} ff_days={t['ff_days']} "
                f"in {time.time() - t0:.0f}s")
         self.stdout.write(self.style.SUCCESS(msg))
         if self.unknown:
@@ -188,7 +192,7 @@ class Command(BaseCommand):
                 pass
             n = 0
         else:
-            n, ad_d, loc_d = ams_v2.upsert_ledger(rows)
+            n, ad_d, loc_d = ams_v2.upsert_ledger(rows, force=self.force)
             self.ad_dates |= ad_d
             self.loc_dates |= loc_d
         self.totals['files'] += 1
@@ -203,6 +207,7 @@ class Command(BaseCommand):
     def _finalize(self, receipts, sqs=None, queue=None):
         if not self.dry and (self.ad_dates or self.loc_dates):
             self.totals['daily_rows'] += ams_v2.rebuild_daily(self.ad_dates)
+            self.totals['campaign_hourly_rows'] += ams_v2.rebuild_campaign_hourly(self.loc_dates)
             h = ams_v2.rebuild_hourly(self.loc_dates)
             self.totals['hourly_rows'] += h['written']
             for mp, d in h['skipped_manual']:
