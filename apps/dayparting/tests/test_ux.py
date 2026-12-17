@@ -109,3 +109,45 @@ class PageTests(TestCase):
         self.assertIn('start=2026-12-09&amp;end=2026-12-11', page)                   # range kept in the back link
         self.assertLess(page.index('id="scCard"'), page.index('id="dpPlc"'))           # schedule above placements
         self.assertLess(page.index('id="dpHeat"'), page.index('id="scCard"'))          # and below performance
+
+
+class SourceSelectionTests(TestCase):
+    """v1 days are used only when they reconcile with the daily report; otherwise v2."""
+    def _day(self, d, v1_spend, daily_spend, v2_spend):
+        from apps.dashboard.models import PPCCampaignHourlySnapshot as H, PPCCampaignSnapshot as D
+        if v1_spend is not None:
+            H.objects.create(marketplace='uk', date=d, hour=10, campaign_id='C', campaign_type='sp', source='ams',
+                             spend=Decimal(v1_spend), clicks=10, sales_7d=Decimal('50'), orders_7d=1)
+        D.objects.create(marketplace='uk', date=d, campaign_id='C', campaign_name='C', campaign_type='sp',
+                         spend=Decimal(daily_spend))
+        AmsV2CampaignHourly.objects.create(marketplace='uk', date=d, hour=11, campaign_id='C', ad_product='sp',
+                                           cost=Decimal(v2_spend), clicks=10, sales=Decimal('50'), purchases=1)
+
+    def test_trust_rules(self):
+        good, dup, zero, none = date(2026, 10, 20), date(2026, 10, 21), date(2026, 10, 22), date(2026, 10, 23)
+        self._day(good, '100', '101', '99')
+        self._day(dup, '340', '100', '100')        # duplicate deliveries summed in v1
+        self._day(zero, '0', '100', '98')          # v1 placeholder rows with no spend
+        self._day(none, None, '100', '97')         # no v1 at all
+        self.assertEqual(ins.trusted_v1_days('uk', good, none), {good})
+        rows = list(ins.hourly_rows('uk', good, none))
+        by_day = {r['date']: (float(r['cost']), r['hour']) for r in rows}
+        self.assertEqual(by_day, {good: (100.0, 10), dup: (100.0, 11), zero: (98.0, 11), none: (97.0, 11)})
+        tot = {r['date']: float(r['cost']) for r in ins.hourly_totals('uk', good, none)}
+        self.assertEqual(tot, {good: 100.0, dup: 100.0, zero: 98.0, none: 97.0})
+
+
+class NoiseTests(TestCase):
+    def setUp(self):
+        rc._PATTERN_CACHE.clear()
+
+    def test_one_lucky_order_does_not_move_a_thin_cell(self):
+        camp(); thin(); account()
+        base = recommend('usa', 'C1', days=28, today=TODAY)['bid_grid']
+        rc._PATTERN_CACHE.clear()
+        # one $40 order on a single Tuesday 3am
+        end = TODAY - timedelta(days=3)
+        tue = next(end - timedelta(days=i) for i in range(7) if (end - timedelta(days=i)).weekday() == 1)
+        AmsV2CampaignHourly.objects.filter(campaign_id='C1', date=tue, hour=3).update(sales=Decimal('40'), purchases=1)
+        g = recommend('usa', 'C1', days=28, today=TODAY)['bid_grid']
+        self.assertLessEqual(abs(g[1][3] - base[1][3]), 0.05)
