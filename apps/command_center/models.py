@@ -16,6 +16,8 @@ class UserDashboardLayout(models.Model):
         related_name='command_center_layout')
     # list[dict]: {key, x, y, w, h, config}
     layout = models.JSONField(default=list, blank=True)
+    # widgets.LAYOUT_VERSION the board was seeded from; older boards are re-seeded once.
+    version = models.PositiveSmallIntegerField(default=1)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

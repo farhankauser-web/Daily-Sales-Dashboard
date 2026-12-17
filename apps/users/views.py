@@ -6,6 +6,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib import messages
 from django.shortcuts import render, redirect, get_object_or_404
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from django.http import JsonResponse
@@ -18,7 +19,7 @@ from apps.core.decorators import permission_required
 # ── AUTH ──────────────────────────────────────────────────────────────────────
 def login_view(request):
     if request.user.is_authenticated:
-        return redirect('dashboard:index')
+        return redirect('command_center:home')
 
     form = LoginForm(request, data=request.POST or None)
     if request.method == 'POST' and form.is_valid():
@@ -36,7 +37,11 @@ def login_view(request):
             ip_address=user.last_login_ip,
             user_agent=request.META.get('HTTP_USER_AGENT', '')[:256],
         )
-        return redirect(request.GET.get('next', 'dashboard:index'))
+        nxt = request.GET.get('next')
+        if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()},
+                                                    require_https=request.is_secure()):
+            return redirect(nxt)
+        return redirect('command_center:home')
 
     return render(request, 'users/login.html', {'form': form})
 
