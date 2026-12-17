@@ -229,6 +229,11 @@ AMS_V2_FULL_FUNNEL = os.environ.get('AMS_V2_FULL_FUNNEL', '0') == '1'
 # incomplete (2-8% short), and a partial real hour is worse than none for the
 # hourly pages. Rows before it are removed by `ingest_ams_v2 --prune`.
 AMS_V2_HOURLY_FROM = os.environ.get('AMS_V2_HOURLY_FROM', '2026-12-09')
+# Marketplaces without v1 hourly history take v2's hourly backfill from an earlier
+# date ("mp:YYYY-MM-DD,..."). USA keeps AMS_V2_HOURLY_FROM (v1 covers it before).
+AMS_V2_HOURLY_FROM_BY_MP = dict(
+    pair.strip().split(':', 1) for pair in os.environ.get(
+        'AMS_V2_HOURLY_FROM_BY_MP', 'uk:2026-10-01,ae:2026-10-01,sa:2026-10-01').split(',') if ':' in pair)
 AMS_V2_HOURLY_MARKETPLACES = {
     m.strip() for m in os.environ.get('AMS_V2_HOURLY_MARKETPLACES', '').split(',') if m.strip()
 }

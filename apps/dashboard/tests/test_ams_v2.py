@@ -216,7 +216,7 @@ class PipelineTests(TestCase):
 
 
 @override_settings(AMS_V2_HOURLY_MARKETPLACES={'uk'}, AMS_V2_HOURLY_FROM='2026-12-09',
-                   AMS_V2_LEDGER_DAYS=100000)
+                   AMS_V2_HOURLY_FROM_BY_MP={}, AMS_V2_LEDGER_DAYS=100000)
 class HourlyFloorTests(TestCase):
     def test_floor_skips_and_purges(self):
         AmazonAPIConfig.objects.create(marketplace='uk', label='UK', ads_profile_id=UK)
@@ -228,3 +228,54 @@ class HourlyFloorTests(TestCase):
         H.objects.create(marketplace='uk', date=date(2026, 11, 2), hour=1, campaign_id='M', source='manual')
         self.assertEqual(ams_v2.purge_hourly_before_floor(), 1)
         self.assertTrue(H.objects.filter(campaign_id='M').exists())
+
+
+@override_settings(AMS_V2_HOURLY_MARKETPLACES={'uk', 'usa'}, AMS_V2_HOURLY_FROM='2026-12-09',
+                   AMS_V2_HOURLY_FROM_BY_MP={'uk': '2026-10-01'}, AMS_V2_LEDGER_DAYS=100000)
+class PerMarketplaceFloorTests(TestCase):
+    def test_uk_history_and_complete_flag(self):
+        from apps.dashboard.models import AdsDataSyncLog
+        AmazonAPIConfig.objects.create(marketplace='uk', label='UK', ads_profile_id=UK)
+        AmazonAPIConfig.objects.create(marketplace='usa', label='US', ads_profile_id=US)
+        p = write_parquet([row(profile=UK, tz='UTC', date='2026-11-01', hour=5),
+                           row(profile=US, date='2026-11-01', hour=5)], version=1)
+        call_command('ingest_ams_v2', '--file', p, stdout=StringIO())
+        # UK opens from 1 Oct (no v1 history); USA keeps the 9 Dec floor (v1 covers it).
+        self.assertEqual(list(H.objects.values_list('marketplace', 'date')), [('uk', date(2026, 11, 1))])
+        log = AdsDataSyncLog.objects.get(marketplace='uk', date=date(2026, 11, 1), source='sp_hourly')
+        self.assertEqual((log.status, log.report_id), ('ok', 'ams_v2'))
+        H.objects.create(marketplace='uk', date=date(2026, 9, 2), hour=1, campaign_id='X', source='ams_v2')
+        H.objects.create(marketplace='usa', date=date(2026, 11, 2), hour=1, campaign_id='Y', source='ams_v2')
+        self.assertEqual(ams_v2.purge_hourly_before_floor(), 2)
+        self.assertTrue(H.objects.filter(marketplace='uk', date=date(2026, 11, 1)).exists())
+
+    def test_today_is_never_marked(self):
+        self.assertFalse(ams_v2.mark_hourly_complete('uk', ams_v2._local_today('uk'), 5))
+
+
+class DailyPpcTests(TestCase):
+    D = date(2026, 12, 15)
+
+    def _snap(self, t, spend, sales='0'):
+        PPCCampaignSnapshot.objects.create(marketplace='ae', date=self.D, campaign_id=t + '1', campaign_name=t,
+                                           campaign_type=t, spend=Decimal(spend), sales_7d=Decimal(sales))
+
+    def test_skipped_sb_keeps_stored_figures_and_reconcile(self):
+        from apps.amazon_api.management.commands.backfill_ppc import Command
+        DailyMetric.objects.create(marketplace='ae', date=self.D, revenue=Decimal('10000'), revenue_net=Decimal('10000'),
+                                   contribution_margin=Decimal('4000'), ppc_spend=Decimal('1731'))
+        self._snap('sp', '1191', '3000'); self._snap('sb', '540', '1000')
+        cmd = Command(stdout=StringIO())
+        sp_rows = [{'date': '2026-12-15', 'cost': '1191', 'sales7d': '3000', 'clicks': 10}]
+        cmd._update_daily_metrics(sp_rows, 'ae', ['sb'])           # SB report hit 429 this run
+        m = DailyMetric.objects.get(marketplace='ae', date=self.D)
+        self.assertEqual((m.ppc_spend, m.ppc_sales, m.gross_margin), (Decimal('1731'), Decimal('4000'), Decimal('2269')))
+        cmd._update_daily_metrics(sp_rows, 'ae')                    # the old behaviour, for the record: SB lost
+        self.assertEqual(DailyMetric.objects.get(pk=m.pk).ppc_spend, Decimal('1191'))
+        out = StringIO()
+        call_command('reconcile_daily_ppc', '--marketplace', 'ae', '--since', '2026-12-01', stdout=out)
+        self.assertIn('DRY RUN ae: 1 days checked, 1 change', out.getvalue())
+        self.assertEqual(DailyMetric.objects.get(pk=m.pk).ppc_spend, Decimal('1191'))
+        call_command('reconcile_daily_ppc', '--marketplace', 'ae', '--since', '2026-12-01', '--apply', stdout=StringIO())
+        m.refresh_from_db()
+        self.assertEqual((m.ppc_spend, float(m.tacos)), (Decimal('1731'), 0.1731))
