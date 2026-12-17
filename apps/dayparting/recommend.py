@@ -17,10 +17,11 @@ For one campaign it proposes a weekly schedule from real hourly data:
     has >= ACCOUNT_MIN_TOTAL clicks, its hour-of-week ROAS index becomes the
     prior instead of a flat 1.0:
       hour h:      shrink the campaign's hour toward R x idx_hour[h]
-      weekday d,h: shrink the campaign's cell toward that hour's value x
-                   (idx_cell[d][h] / idx_hour[h])
-    each with a prior worth ACCOUNT_PRIOR_CLICKS clicks. A campaign with no
-    hourly data follows the account shape (damped); one with plenty of data
+      weekday d,h: that hour's value x (idx_cell[d][h] / idx_hour[h]); a cell
+                   with >= MIN_CLICKS of its own is shrunk toward that value
+    The prior is worth ACCOUNT_PRIOR_ORDERS orders of spend (orders, not
+    clicks, decide how noisy ROAS is). A campaign with 20 orders in total
+    follows the account shape (damped); one with hundreds of orders per hour
     follows its own. Account cells need ACCOUNT_MIN_CLICKS, else their index
     is the hour's (or 1.0).
   PAUSE WINDOWS   hours with >= MIN_CLICKS, zero orders and >= 2% of spend
@@ -48,7 +49,7 @@ PRIOR_CLICKS = 30
 DAMPING = 0.5
 STEP = 0.05
 MIN_WINDOW_DAYS = 21
-ACCOUNT_PRIOR_CLICKS = 50
+ACCOUNT_PRIOR_ORDERS = 20
 ACCOUNT_MIN_CLICKS = 300
 ACCOUNT_MIN_TOTAL = 3000
 _PATTERN_CACHE: dict = {}
@@ -126,15 +127,22 @@ def _bid_grid(rows, lo, hi, pattern=None):
         shrunk = (v['sales'] + prior * R) / (v['cost'] + prior)
         return (shrunk / R) ** DAMPING
 
+    model = None
     if pattern:
-        w = ACCOUNT_PRIOR_CLICKS * cpc
+        aov = tot['sales'] / tot['orders'] if tot['orders'] else tot['sales']
+        w = max(ACCOUNT_PRIOR_ORDERS * aov / R, PRIOR_CLICKS * cpc)    # spend that would earn K orders
 
         def shrink(v, mean):
             v = v or {'sales': 0, 'cost': 0}
             return (v['sales'] + w * mean) / (v['cost'] + w)
         hour_roas = {h: shrink(hours.get((None, h)), R * pattern['hour'][h]) for h in range(24)}
-        raw = [[(shrink(cells.get((d, h)), hour_roas[h] * pattern['cell'][d][h] / (pattern['hour'][h] or 1)) / R) ** DAMPING
-                for h in range(24)] for d in range(7)]
+        model = [[0.0] * 24 for _ in range(7)]
+        for d in range(7):
+            for h in range(24):
+                mean = hour_roas[h] * pattern['cell'][d][h] / (pattern['hour'][h] or 1)
+                v = cells.get((d, h))
+                model[d][h] = shrink(v, mean) if v and v['clicks'] >= MIN_CLICKS else mean
+        raw = [[(model[d][h] / R) ** DAMPING for h in range(24)] for d in range(7)]
         hod = {h: mult(hours.get((None, h))) for h in range(24)}
     else:
         hod = {h: mult(hours.get((None, h))) for h in range(24)}
@@ -148,6 +156,8 @@ def _bid_grid(rows, lo, hi, pattern=None):
     moved = sum(1 for d in range(7) for h in range(24) if g[d][h] != 1.0)
     ev = {'campaign_roas': round(R, 2), 'scale': round(k, 3), 'cells_moved': moved,
           'hours_with_evidence': sum(1 for v in hod.values() if v is not None)}
+    if model:
+        ev['_model'] = model                    # popped by recommend(): ROAS estimate per cell
     if pattern:
         ev['pattern'] = {'scope': pattern['scope'], 'roas': pattern['roas'], 'clicks': pattern['clicks'],
                          'hour_index': [round(pattern['hour'][h], 2) for h in range(24)]}
@@ -242,18 +252,21 @@ def recommend(mp: str, campaign_id: str, days: int = 56, today: date | None = No
     plc, plc_ev = _placement_grid(mp, c, start, end)
     hours = ins.grid(rows, by_weekday=False)
     est = None
+    model = bid_ev.pop('_model', None)
     if bid:
-        # Expected impact if each hour keeps its past ROAS: spend moved toward stronger hours.
+        # Expected impact: each cell's spend scales with its multiplier; the extra (or saved) spend earns
+        # the cell's estimated ROAS - the model's when the account pattern is used, else its past ROAS.
         cells = ins.grid(rows, by_weekday=True)
-        new_cost = new_sales = 0.0
+        new_cost, new_sales = tot['cost'], tot['sales']
         for (d, h), v in cells.items():
             m = bid[d][h]
-            new_cost += v['cost'] * m
-            new_sales += v['cost'] * m * ((v['sales'] / v['cost']) if v['cost'] else 0)
+            roas = model[d][h] if model else ((v['sales'] / v['cost']) if v['cost'] else 0)
+            new_cost += v['cost'] * (m - 1)
+            new_sales += v['cost'] * (m - 1) * roas
         wk = tot['days'] / 7 or 1
         est = {'weekly_spend_before': round(tot['cost'] / wk, 2), 'weekly_spend_after': round(new_cost / wk, 2),
                'weekly_sales_before': round(tot['sales'] / wk, 2), 'weekly_sales_after': round(new_sales / wk, 2),
-               'assumption': 'Each hour keeps its past ROAS at the new bid level; real response is usually smaller.'}
+               'assumption': 'Extra or saved spend in each hour earns that hour’s estimated ROAS; real response is usually smaller.'}
     return {
         'window': {'start': start.isoformat(), 'end': end.isoformat(), 'days_with_data': tot['days']},
         'totals': tot, 'profit': {**pm, 'target_acos': tgt}, 'warnings': warnings,
