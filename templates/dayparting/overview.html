@@ -1,0 +1,120 @@
+{% extends "base/base.html" %}
+{% block title %}Dayparting{% endblock %}
+{% block nav_dayparting %}active{% endblock %}
+{% block page_title %}Dayparting{% endblock %}
+
+{% block topbar_controls %}
+<div class="mp-selector">
+  {% for mp in allowed_marketplaces %}
+  <a class="mp-btn {% if mp == marketplace %}active{% endif %}" href="?mp={{ mp }}&days={{ days }}">{{ mp|upper }}</a>
+  {% endfor %}
+</div>
+<div class="date-bar">
+  {% for d in day_options %}
+  <a class="date-btn {% if d == days %}active{% endif %}" href="?mp={{ marketplace }}&days={{ d }}">{{ d }} days</a>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block content %}
+{% include "dayparting/_shared.html" %}
+<div class="dp-wrap">
+  <p class="dp-sub" id="dpWindow">Loading…</p>
+  <div class="kpi-grid" id="dpKpis"></div>
+
+  <div class="dp-card">
+    <div class="dp-row" style="justify-content:space-between">
+      <div><h3>Performance by day and hour</h3>
+        <p class="dp-sub">Marketplace local time. Faded, hatched cells have under 30 clicks: treat them as uncertain.</p></div>
+      <div class="dp-row">
+        <label class="dp-sub" style="margin:0">Ad types
+          <select class="dp-sel" id="dpAds" onchange="dpLoad()">
+            <option value="sp,sb,sd">SP + SB + SD</option><option value="sp">SP</option>
+            <option value="sb">SB</option><option value="sd">SD</option><option value="sp,sb,sd,ff">All incl. Full-Funnel</option>
+          </select></label>
+        <label class="dp-sub" style="margin:0">Colour by
+          <select class="dp-sel" id="dpMetric" onchange="dpDraw()"></select></label>
+      </div>
+    </div>
+    <div class="dp-hm" id="dpHeat"></div>
+    <div class="dp-legend"><span><i style="background:rgba(6,125,98,.7)"></i>better than average</span>
+      <span><i style="background:rgba(196,0,0,.7)"></i>worse than average</span>
+      <span><i style="background:rgba(0,113,133,.5)"></i>volume (spend, sales, clicks)</span></div>
+  </div>
+
+  <div class="dp-card">
+    <h3>Ad spend, ad sales and total sales by hour</h3>
+    <p class="dp-sub">Total sales come from the orders report, all channels, last 30 days kept.</p>
+    <div style="height:260px"><canvas id="dpHours"></canvas></div>
+  </div>
+
+  <div class="dp-card">
+    <h3>ROAS by placement and hour</h3>
+    <p class="dp-sub" id="dpPlcSub"></p>
+    <div style="height:240px"><canvas id="dpPlc"></canvas></div>
+  </div>
+
+  <div class="dp-card">
+    <h3>Campaigns</h3>
+    <p class="dp-sub">Best and worst hours use only hours with 30+ clicks. Budget-out is the median local hour a campaign hit 100% of its budget, from Pulse's budget polls.</p>
+    <div style="overflow-x:auto"><table class="dp-tbl" id="dpCamps"></table></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const MP = '{{ marketplace }}', DAYS_SEL = {{ days }};
+let DATA = null, CH1 = null, CH2 = null;
+const msel = document.getElementById('dpMetric');
+Object.entries(DP_METRICS).forEach(([k,v])=>{ const o=document.createElement('option'); o.value=k; o.textContent=v; msel.appendChild(o); });
+const money = v => v===null||v===undefined ? '–' : Number(v).toLocaleString(undefined,{maximumFractionDigits:0});
+const hl = a => (a||[]).map(h=>h+':00').join(', ') || '–';
+
+async function dpLoad(){
+  const ads = document.getElementById('dpAds').value;
+  DATA = await dpGet(`{% url 'dayparting:api_overview' %}?mp=${MP}&days=${DAYS_SEL}&ad=${ads}`);
+  const t = DATA.totals;
+  document.getElementById('dpWindow').textContent = `${DATA.start} to ${DATA.end} (${t.days} days with data; the last 3 days are left out while orders are still attributed).`;
+  const k = [['Ad spend', money(t.cost), 'blue'], ['Ad sales', money(t.sales), 'green'], ['ROAS', t.roas ?? '–', 'gold'],
+             ['ACoS', t.acos!==null? t.acos+'%':'–', 'red'], ['CVR', t.cvr!==null? t.cvr+'%':'–', 'cyan'], ['CPC', t.cpc ?? '–', 'navy']];
+  document.getElementById('dpKpis').innerHTML = k.map(([l,v,c])=>`<div class="kpi-card ${c}"><div class="kpi-label">${l}</div><div class="kpi-val">${v}</div></div>`).join('');
+  dpDraw(); dpCharts(); dpTable();
+}
+function dpDraw(){ if(!DATA) return; const m = msel.value; const ref = DATA.totals[m]; dpHeatmap(document.getElementById('dpHeat'), DATA.grid, m, ref); }
+function dpCharts(){
+  const H = DATA.hours, labels = H.map(x=>x.h+':00');
+  if(CH1) CH1.destroy();
+  CH1 = new Chart(document.getElementById('dpHours'), {data:{labels, datasets:[
+    {type:'bar', label:'Ad spend', data:H.map(x=>x.cost), backgroundColor:'rgba(196,0,0,.55)'},
+    {type:'bar', label:'Ad sales', data:H.map(x=>x.sales), backgroundColor:'rgba(6,125,98,.6)'},
+    {type:'line', label:'Total sales', data:H.map(x=>x.total_sales), borderColor:'#007185', pointRadius:0, tension:.3}]},
+    options:{maintainAspectRatio:false, interaction:{mode:'index',intersect:false}}});
+  const P = DATA.placements, names = {top:'Top of search', rest:'Rest of search', product:'Product pages', other:'Other'};
+  const cols = {top:'#067D62', rest:'#007185', product:'#FF9900', other:'#8D9096'};
+  document.getElementById('dpPlcSub').textContent = `SP + SB, from ${DATA.placement_from} (placement data is complete from 9 Dec 2026). Dashed points have under 30 clicks.`;
+  if(CH2) CH2.destroy();
+  CH2 = new Chart(document.getElementById('dpPlc'), {type:'line', data:{labels, datasets:Object.keys(P).map(p=>{
+      const by={}; P[p].forEach(x=>by[x.h]=x);
+      return {label:names[p]||p, data:labels.map((_,h)=>by[h]? by[h].roas : null), borderColor:cols[p], spanGaps:true, tension:.3,
+              pointRadius:labels.map((_,h)=>by[h]&&by[h].confidence==='low'?2:3),
+              segment:{borderDash:c=>{const x=by[c.p1DataIndex]; return x&&x.confidence==='low'?[4,3]:undefined;}}};})},
+    options:{maintainAspectRatio:false, interaction:{mode:'index',intersect:false}, scales:{y:{title:{display:true,text:'ROAS'}}}}});
+}
+function dpTable(){
+  const rows = DATA.campaigns;
+  let h = '<tr><th>Campaign</th><th>Type</th><th>State</th><th>Budget</th><th>Spend</th><th>Sales</th><th>ROAS</th><th>ACoS</th><th>Best hours</th><th>Worst hours</th><th>Budget-out</th></tr>';
+  rows.forEach(r=>{
+    const bo = r.budget_days_observed ? `${r.budget_out_days}/${r.budget_days_observed} days${r.budget_out_hour!==null?' · ~'+r.budget_out_hour+':00':''}` : '<span class="dp-sub">no polls yet</span>';
+    const st = r.state==='enabled'?'good':(r.state==='paused'?'warn':'');
+    h += `<tr><td><a href="/dayparting/campaign/${MP}/${r.campaign_id}/?days=${DAYS_SEL}">${r.name || r.campaign_id}</a></td>
+      <td>${r.ad_product.toUpperCase()}</td><td><span class="dp-pill ${st}">${r.state||'?'}</span></td>
+      <td>${r.budget!==null? money(r.budget):'–'}</td><td>${money(r.cost)}</td><td>${money(r.sales)}</td>
+      <td>${r.roas??'–'}</td><td>${r.acos!==null? r.acos+'%':'–'}</td><td>${hl(r.best_hours)}</td><td>${hl(r.worst_hours)}</td>
+      <td>${r.budget_out_days? '<span class="dp-pill bad">'+bo+'</span>' : bo}</td></tr>`;
+  });
+  document.getElementById('dpCamps').innerHTML = h;
+}
+dpLoad();
+</script>
+{% endblock %}

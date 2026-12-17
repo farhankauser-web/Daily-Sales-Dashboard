@@ -1,0 +1,56 @@
+<style>
+.dp-wrap{display:flex;flex-direction:column;gap:16px}
+.dp-card{background:var(--bg2,#fff);border:1px solid var(--border);border-radius:6px;padding:14px 16px}
+.dp-card h3{margin:0 0 4px;font-size:14px}
+.dp-sub{color:var(--text2,#565959);font-size:12px;margin:0 0 10px}
+.dp-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.dp-hm{display:grid;grid-template-columns:44px repeat(24,minmax(22px,1fr));gap:2px;font-size:10px}
+.dp-hm .lbl{color:var(--text2,#565959);display:flex;align-items:center;justify-content:center}
+.dp-hm .c{height:26px;border-radius:2px;display:flex;align-items:center;justify-content:center;color:#0F1111;cursor:default;position:relative}
+.dp-hm .c.low{opacity:.45;background-image:repeating-linear-gradient(45deg,transparent 0 3px,rgba(0,0,0,.08) 3px 5px)}
+.dp-hm .c.none{background:var(--bg3,#eee)}
+.dp-legend{display:flex;gap:14px;font-size:11px;color:var(--text2,#565959);margin-top:8px;flex-wrap:wrap}
+.dp-legend i{display:inline-block;width:14px;height:10px;border-radius:2px;vertical-align:middle;margin-right:4px}
+.dp-tbl{width:100%;border-collapse:collapse;font-size:12px}
+.dp-tbl th,.dp-tbl td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap}
+.dp-tbl th:first-child,.dp-tbl td:first-child{text-align:left;white-space:normal}
+.dp-tbl th{color:var(--text2,#565959);font-weight:600;cursor:pointer}
+.dp-pill{display:inline-block;padding:1px 6px;border-radius:8px;font-size:10px;background:var(--info-weak);color:var(--info-ink)}
+.dp-pill.warn{background:var(--warn-weak);color:var(--warn-ink)}
+.dp-pill.bad{background:var(--crit-weak);color:var(--crit-ink)}
+.dp-pill.good{background:var(--good-weak);color:var(--good-ink)}
+select.dp-sel{padding:4px 6px;border:1px solid var(--border);border-radius:4px;background:var(--bg2,#fff);color:var(--text)}
+</style>
+<script>
+const DP_DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const DP_METRICS = {roas:'ROAS', acos:'ACoS %', cvr:'CVR %', cost:'Spend', sales:'Ad sales', cpc:'CPC', clicks:'Clicks'};
+function dpFmt(m, v){ if(v===null||v===undefined) return '–';
+  if(m==='cost'||m==='sales') return v>=1000? (v/1000).toFixed(1)+'k' : Math.round(v);
+  if(m==='roas'||m==='cpc') return v.toFixed(2); if(m==='clicks') return v; return v.toFixed(1); }
+// Colour: ROAS/CVR good-high, ACoS/CPC good-low; spend/sales/clicks sequential.
+function dpColor(m, v, ref, max){
+  if(v===null||v===undefined) return null;
+  if(['cost','sales','clicks'].includes(m)){ const t=Math.min(1,v/(max||1)); return `rgba(0,113,133,${0.08+0.8*t})`; }
+  let r = ref? v/ref : 1; if(m==='acos'||m==='cpc') r = 1/r;
+  const t = Math.max(-1, Math.min(1, Math.log2(r)));
+  return t>=0 ? `rgba(6,125,98,${0.12+0.7*t})` : `rgba(196,0,0,${0.12+0.7*(-t)})`;
+}
+function dpHeatmap(el, cells, metric, ref){
+  const by = {}; let max=0;
+  cells.forEach(c=>{ by[(c.d===null?0:c.d)+'_'+c.h]=c; if(c[metric]>max) max=c[metric]; });
+  const rows = cells.length && cells[0].d===null ? [null] : [0,1,2,3,4,5,6];
+  let html = '<div class="lbl"></div>'; for(let h=0;h<24;h++) html += `<div class="lbl">${h}</div>`;
+  rows.forEach(d=>{
+    html += `<div class="lbl">${d===null?'All':DP_DAYS[d]}</div>`;
+    for(let h=0;h<24;h++){
+      const c = by[(d===null?0:d)+'_'+h];
+      if(!c){ html += '<div class="c none" title="No activity"></div>'; continue; }
+      const col = dpColor(metric, c[metric], ref, max);
+      const tip = `${d===null?'':DP_DAYS[d]+' '}${h}:00 · spend ${c.cost} · sales ${c.sales} · ROAS ${c.roas??'–'} · ACoS ${c.acos??'–'}% · CVR ${c.cvr??'–'}% · ${c.clicks} clicks · ${c.confidence} confidence`;
+      html += `<div class="c ${c.confidence==='low'?'low':''}" style="background:${col||'var(--bg3)'}" title="${tip}">${dpFmt(metric,c[metric])}</div>`;
+    }
+  });
+  el.innerHTML = html;
+}
+async function dpGet(url){ const r = await fetch(url); if(!r.ok) throw new Error(r.status); return r.json(); }
+</script>

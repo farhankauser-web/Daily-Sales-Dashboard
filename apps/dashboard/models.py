@@ -850,6 +850,8 @@ class AmsV2Record(models.Model):
     ad_product  = models.CharField(max_length=4, help_text="sp | sb | sd | ff | stv | oth")
     campaign_id = models.CharField(max_length=32)
     ad_group_id = models.CharField(max_length=32, blank=True)
+    placement   = models.CharField(max_length=8, blank=True, default='',
+                    help_text="top | rest | product | other ('' when the record has none)")
     impressions = models.BigIntegerField(default=0)
     clicks      = models.BigIntegerField(default=0)
     cost        = models.DecimalField(max_digits=14, decimal_places=4, default=0)
@@ -864,6 +866,36 @@ class AmsV2Record(models.Model):
         indexes = [
             models.Index(fields=['marketplace', 'ad_date'], name='ix_amsv2_mp_addate'),
             models.Index(fields=['marketplace', 'local_date'], name='ix_amsv2_mp_locdate'),
+        ]
+
+
+class AmsV2CampaignHourly(models.Model):
+    """
+    Permanent hourly rollup of AmsV2Record per campaign and placement, in the
+    marketplace's LOCAL time. Unlike the ledger (pruned after
+    AMS_V2_LEDGER_DAYS) this is kept indefinitely: it is the history the
+    dayparting analysis learns hourly patterns from. Rebuilt for every
+    (marketplace, local date) a v2 batch touches.
+    """
+    marketplace = models.CharField(max_length=8)
+    date        = models.DateField(help_text='Marketplace local date')
+    hour        = models.PositiveSmallIntegerField(help_text='0-23, marketplace local time')
+    campaign_id = models.CharField(max_length=32)
+    ad_product  = models.CharField(max_length=4)
+    placement   = models.CharField(max_length=8, blank=True, default='')
+    impressions = models.BigIntegerField(default=0)
+    clicks      = models.BigIntegerField(default=0)
+    cost        = models.DecimalField(max_digits=14, decimal_places=4, default=0)
+    sales       = models.DecimalField(max_digits=14, decimal_places=4, default=0)
+    purchases   = models.IntegerField(default=0)
+    units       = models.IntegerField(default=0)
+
+    class Meta:
+        db_table = 'ix_ams_v2_campaign_hourly'
+        unique_together = [['marketplace', 'date', 'hour', 'campaign_id', 'ad_product', 'placement']]
+        indexes = [
+            models.Index(fields=['marketplace', 'date'], name='ix_amsv2h_mp_date'),
+            models.Index(fields=['marketplace', 'campaign_id', 'date'], name='ix_amsv2h_mp_camp'),
         ]
 
 

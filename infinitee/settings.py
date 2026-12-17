@@ -34,6 +34,7 @@ INSTALLED_APPS = [
     'apps.walmart_mcf',
     'apps.atlas',
     'apps.inventory_planning',
+    'apps.dayparting',
 ]
 
 MIDDLEWARE = [
@@ -194,11 +195,9 @@ AMAZON_MARKETPLACES = {
 #   NA advertisers → us-east-1
 #   EU advertisers → eu-west-1
 #   FE advertisers → us-west-2
-AMS_S3 = {
-    'usa': {'region': 'us-east-1', 'bucket': 'amzn-usa-data-stream-bucket',
-            'prefix': ''},
-    # add 'ca', 'uk', 'de', 'ae', 'sa' here as their buckets come online
-}
+# v1 retired 2026-12-17: every marketplace now comes from AMS v2 (AMS_V2 below).
+# The v1 consumer (ingest_ams_s3) is off the schedule; empty = it reads nothing.
+AMS_S3 = {}
 
 # ── AWS credentials (read-only S3 access used by ingest_ams_s3) ────────────
 # Set in environment, never commit. The IAM user behind this only needs:

@@ -55,8 +55,11 @@ MAILTO=""
 15 * * * *   cd $APP && $PYTHON $MANAGE compute_sku_ppc --days 1              >> $LOG/sku_ppc.log 2>&1
 0 3 * * *    cd $APP && $PYTHON $MANAGE compute_sku_ppc --days 4              >> $LOG/sku_ppc.log 2>&1
 0 4 * * 0    cd $APP && $PYTHON $MANAGE compute_sku_ppc --backfill            >> $LOG/sku_ppc.log 2>&1
-* * * * *    cd $APP && $PYTHON $MANAGE ingest_ams_s3 --max-objects 100       >> $LOG/ams_ingest.log 2>&1
-30 5 * * *   cd $APP && $PYTHON $MANAGE seed_ams_subscriptions                >> $LOG/ams_subs.log 2>&1
+# retired 2026-12-17 (AMS v2 replaces v1): * * * * *    cd $APP && $PYTHON $MANAGE ingest_ams_s3 --max-objects 100       >> $LOG/ams_ingest.log 2>&1
+# retired 2026-12-17 (AMS v2 replaces v1): 30 5 * * *   cd $APP && $PYTHON $MANAGE seed_ams_subscriptions                >> $LOG/ams_subs.log 2>&1
+# Dayparting Phase 1 (read-only): campaign settings/bids hourly, budget usage every 15 min.
+5 * * * *    cd $APP && $PYTHON $MANAGE sync_ads_settings                     >> $LOG/dayparting.log 2>&1
+*/15 * * * * cd $APP && $PYTHON $MANAGE poll_budget_usage                     >> $LOG/dayparting.log 2>&1
 # AMS v2 (ads-performance, SQS → S3 Parquet). Lock-protected; prune once a day.
 */5 * * * *  cd $APP && $PYTHON $MANAGE ingest_ams_v2 --max-messages 500     >> $LOG/ams_v2.log 2>&1
 50 4 * * *   cd $APP && $PYTHON $MANAGE ingest_ams_v2 --max-messages 0 --prune >> $LOG/ams_v2.log 2>&1

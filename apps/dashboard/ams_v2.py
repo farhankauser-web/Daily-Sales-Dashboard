@@ -58,6 +58,13 @@ COL_AD_PRODUCT = 'adProduct.value'
 COL_CAMPAIGN   = 'campaign.id'
 COL_AD_GROUP   = 'adGroup.id'
 COL_VERSION    = 'streamBatch.version'
+COL_PLACEMENT  = 'placementClassification.value'
+
+PLACEMENT_CODES = {
+    'Top of Search on-Amazon': 'top',
+    'Other on-Amazon':         'rest',
+    'Detail Page on-Amazon':   'product',
+}
 
 METRIC_COLS = {
     'impressions': 'metric.impressions',
@@ -73,6 +80,12 @@ UPSERT_CHUNK = 500
 
 
 # ── parsing ──────────────────────────────────────────────────────────────────
+
+def placement_code(value) -> str:
+    if not value:
+        return ''
+    return PLACEMENT_CODES.get(value, 'other')
+
 
 def ad_product_code(value) -> str:
     return AD_PRODUCT_CODES.get(value or '', 'oth')
@@ -176,6 +189,7 @@ def iter_ledger_rows(path: str, profile_map: dict[str, str], *,
         dts, hrs, tzs = data.get(COL_DATE, none), data.get(COL_HOUR, none), data.get(COL_TZ, none)
         prods, camps, ags = data.get(COL_AD_PRODUCT, none), data.get(COL_CAMPAIGN, none), data.get(COL_AD_GROUP, none)
         vers = data.get(COL_VERSION, none)
+        plcs = data.get(COL_PLACEMENT, none)
         mvals = {k: data.get(c, none) for k, c in metric_cols.items()}
         for k in METRIC_COLS:
             mvals.setdefault(k, none)
@@ -204,6 +218,7 @@ def iter_ledger_rows(path: str, profile_map: dict[str, str], *,
                 'ad_product':  ad_product_code(prods[i]),
                 'campaign_id': str(camps[i])[:32],
                 'ad_group_id': str(ags[i])[:32] if ags[i] is not None else '',
+                'placement':   placement_code(plcs[i]),
                 'deleted':     is_del,
             }
             for k in INT_METRICS:
@@ -219,14 +234,16 @@ def iter_ledger_rows(path: str, profile_map: dict[str, str], *,
 
 LEDGER_COLS = ('record_key', 'version', 'marketplace', 'ad_date', 'ad_hour',
                'local_date', 'local_hour', 'ad_product', 'campaign_id', 'ad_group_id',
+               'placement',
                'impressions', 'clicks', 'cost', 'sales', 'purchases', 'units',
                'deleted', 'updated_at')
 
 
-def upsert_ledger(rows: Iterable[dict]) -> tuple[int, set, set]:
+def upsert_ledger(rows: Iterable[dict], force: bool = False) -> tuple[int, set, set]:
     """
     Insert/replace ledger rows; an existing row is replaced only by a HIGHER
-    version. Returns (rows sent, {(mp, ad_date)}, {(mp, local_date)}).
+    version (force=True: an equal version too, used to re-read files after a
+    new column is added). Returns (rows sent, {(mp, ad_date)}, {(mp, local_date)}).
     Works on PostgreSQL and SQLite (same ON CONFLICT syntax).
     """
     from apps.dashboard.models import AmsV2Record
@@ -256,7 +273,7 @@ def upsert_ledger(rows: Iterable[dict]) -> tuple[int, set, set]:
                 r['record_key'], r['version'], r['marketplace'],
                 ops.adapt_datefield_value(r['ad_date']), r['ad_hour'],
                 ops.adapt_datefield_value(r['local_date']), r['local_hour'],
-                r['ad_product'], r['campaign_id'], r['ad_group_id'],
+                r['ad_product'], r['campaign_id'], r['ad_group_id'], r.get('placement', ''),
                 r['impressions'], r['clicks'],
                 ops.adapt_decimalfield_value(r['cost'], 14, 4),
                 ops.adapt_decimalfield_value(r['sales'], 14, 4),
@@ -265,7 +282,7 @@ def upsert_ledger(rows: Iterable[dict]) -> tuple[int, set, set]:
         sql = (f'INSERT INTO {table} ({", ".join(LEDGER_COLS)}) VALUES '
                + ', '.join([row_ph] * len(chunk))
                + f' ON CONFLICT (record_key) DO UPDATE SET {upd}'
-               + f' WHERE {table}.version < excluded.version')
+               + f' WHERE {table}.version {"<=" if force else "<"} excluded.version')
         with connection.cursor() as cur:
             cur.execute(sql, params)
     return len(items), ad_dates, loc_dates
@@ -312,6 +329,32 @@ def rebuild_daily(pairs: Iterable[tuple[str, date]], today: date | None = None) 
         with transaction.atomic():
             AmsV2CampaignDaily.objects.filter(marketplace=mp, date=d).delete()
             AmsV2CampaignDaily.objects.bulk_create(objs, batch_size=1000)
+        written += len(objs)
+    return written
+
+
+def rebuild_campaign_hourly(pairs: Iterable[tuple[str, date]], today: date | None = None) -> int:
+    """Rebuild AmsV2CampaignHourly for each (marketplace, LOCAL date). Kept forever."""
+    from apps.dashboard.models import AmsV2CampaignHourly as CH, AmsV2Record
+
+    cutoff = ledger_cutoff(today) + timedelta(days=1)
+    written = 0
+    for mp, d in sorted(set(pairs)):
+        if d < cutoff:          # ledger no longer complete for this local day
+            continue
+        agg = (AmsV2Record.objects.filter(marketplace=mp, local_date=d)
+               .values('local_hour', 'campaign_id', 'ad_product', 'placement')
+               .annotate(**_SUMS))
+        objs = [CH(marketplace=mp, date=d, hour=a['local_hour'], campaign_id=a['campaign_id'],
+                   ad_product=a['ad_product'], placement=a['placement'] or '',
+                   impressions=a['impressions'] or 0, clicks=a['clicks'] or 0,
+                   cost=a['cost'] or 0, sales=a['sales'] or 0,
+                   purchases=a['purchases'] or 0, units=a['units'] or 0)
+                for a in agg
+                if (a['cost'] or a['impressions'] or a['clicks'] or a['sales'] or a['purchases'])]
+        with transaction.atomic():
+            CH.objects.filter(marketplace=mp, date=d).delete()
+            CH.objects.bulk_create(objs, batch_size=2000)
         written += len(objs)
     return written
 
