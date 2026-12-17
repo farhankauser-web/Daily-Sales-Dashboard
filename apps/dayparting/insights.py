@@ -40,6 +40,61 @@ def window(days: int, today: date | None = None, lag: int = 3) -> tuple[date, da
     return end - timedelta(days=days - 1), end
 
 
+MAX_RANGE_DAYS = 400
+BUDGET_OUT_DAYS = 14
+
+
+def parse_range(start_s, end_s, today: date | None = None) -> tuple[date, date] | None:
+    """A custom date range from the page, or None when absent/invalid (the page falls back to presets)."""
+    try:
+        start, end = date.fromisoformat(start_s or ''), date.fromisoformat(end_s or '')
+    except ValueError:
+        return None
+    today = today or date.today()
+    end = min(end, today)
+    if start > end or (end - start).days + 1 > MAX_RANGE_DAYS:
+        return None
+    return start, end
+
+
+def recent_budget_window(today: date | None = None) -> tuple[date, date]:
+    """Budget polls only exist from when Pulse started polling: always the last 14 days up to today."""
+    today = today or date.today()
+    return today - timedelta(days=BUDGET_OUT_DAYS - 1), today
+
+
+def earliest_hourly(mp) -> date | None:
+    from apps.dashboard.models import AmsV2CampaignHourly, PPCCampaignHourlySnapshot as H
+    from django.db.models import Min
+    a = H.objects.filter(marketplace=mp, source__in=['ams', 'manual']).aggregate(d=Min('date'))['d']
+    b = AmsV2CampaignHourly.objects.filter(marketplace=mp).aggregate(d=Min('date'))['d']
+    return min([d for d in (a, b) if d], default=None)
+
+
+def hourly_totals(mp, start, end, ad_products=None):
+    """Like hourly_rows but summed over campaigns in the database: {date, hour, metrics}. For account patterns."""
+    from apps.dashboard.models import AmsV2CampaignHourly, PPCCampaignHourlySnapshot as H
+    cut = v2_complete_from()
+    v1_days = set()
+    if start < cut:
+        q = H.objects.filter(marketplace=mp, date__gte=start, date__lt=min(cut, end + timedelta(days=1)),
+                             source__in=['ams', 'manual'])
+        if ad_products:
+            q = q.filter(campaign_type__in=ad_products)
+        for r in (q.values('date', 'hour')
+                  .annotate(cost=Sum('spend'), impressions=Sum('impressions'), clicks=Sum('clicks'),
+                            sales=Sum('sales_7d'), purchases=Sum('orders_7d'), units=Sum('units_7d'))):
+            v1_days.add(r['date'])
+            yield {'date': r['date'], 'hour': r['hour'], **{m: r[m] or 0 for m in METRICS}}
+    q = AmsV2CampaignHourly.objects.filter(marketplace=mp, date__gte=start, date__lte=end)
+    if v1_days:
+        q = q.exclude(date__in=v1_days)
+    if ad_products:
+        q = q.filter(ad_product__in=ad_products)
+    for r in q.values('date', 'hour').annotate(**{m: Sum(m) for m in METRICS}):
+        yield {**r, **{m: r[m] or 0 for m in METRICS}}
+
+
 def hourly_rows(mp, start, end, campaign_ids=None, ad_products=None, by_placement=False):
     """Yield dicts {date, hour, campaign_id, ad_product, placement?, metrics...}."""
     from apps.dashboard.models import AmsV2CampaignHourly, PPCCampaignHourlySnapshot as H
@@ -161,7 +216,7 @@ def campaign_table(mp, start, end, ad_products=None) -> list[dict]:
     for r in rows:
         by_c[r['campaign_id']].append(r)
     info = {c.campaign_id: c for c in AdsCampaign.objects.filter(marketplace=mp, campaign_id__in=list(by_c))}
-    bo = budget_out(mp, start, end, list(by_c))
+    bo = budget_out(mp, *recent_budget_window(), list(by_c))
     out = []
     for cid, rs in by_c.items():
         t = totals(rs)

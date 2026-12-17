@@ -12,6 +12,17 @@ For one campaign it proposes a weekly schedule from real hourly data:
        hour with < MIN_CLICKS stays at 1.0.
     4. Scaled so the spend-weighted average multiplier is 1.0 (spend moves
        between hours, total spend stays put), then bounded and rounded to 0.05.
+  ACCOUNT PATTERN (fallback for thin campaigns)
+    When the rest of the marketplace (same ad type, this campaign excluded)
+    has >= ACCOUNT_MIN_TOTAL clicks, its hour-of-week ROAS index becomes the
+    prior instead of a flat 1.0:
+      hour h:      shrink the campaign's hour toward R x idx_hour[h]
+      weekday d,h: shrink the campaign's cell toward that hour's value x
+                   (idx_cell[d][h] / idx_hour[h])
+    each with a prior worth ACCOUNT_PRIOR_CLICKS clicks. A campaign with no
+    hourly data follows the account shape (damped); one with plenty of data
+    follows its own. Account cells need ACCOUNT_MIN_CLICKS, else their index
+    is the hour's (or 1.0).
   PAUSE WINDOWS   hours with >= MIN_CLICKS, zero orders and >= 2% of spend
   BUDGET TOP-UP   when the campaign hit its budget on >= 30% of days and the
                   hours it missed earn above target ROAS on uncapped days
@@ -37,6 +48,10 @@ PRIOR_CLICKS = 30
 DAMPING = 0.5
 STEP = 0.05
 MIN_WINDOW_DAYS = 21
+ACCOUNT_PRIOR_CLICKS = 50
+ACCOUNT_MIN_CLICKS = 300
+ACCOUNT_MIN_TOTAL = 3000
+_PATTERN_CACHE: dict = {}
 
 
 def _r(x, step=STEP):
@@ -56,7 +71,46 @@ def profit_metrics(mp, campaign_id, start, end, cost, sales) -> dict:
             'profit_source': 'CampaignProfitDaily (advertised product mix)' if rev else 'unavailable'}
 
 
-def _bid_grid(rows, lo, hi):
+def _account_sums(mp, ad_product, start, end):
+    """Hour-of-week sums for the whole marketplace + ad type, cached per window (one DB aggregate)."""
+    key = (mp, ad_product, start, end)
+    if key not in _PATTERN_CACHE:
+        if len(_PATTERN_CACHE) > 32:
+            _PATTERN_CACHE.clear()
+        acc = defaultdict(lambda: [0.0, 0.0, 0])          # (d, h) -> cost, sales, clicks
+        for r in ins.hourly_totals(mp, start, end, ad_products=[ad_product]):
+            a = acc[(r['date'].weekday(), r['hour'])]
+            a[0] += float(r['cost']); a[1] += float(r['sales']); a[2] += int(r['clicks'])
+        _PATTERN_CACHE[key] = dict(acc)
+    return _PATTERN_CACHE[key]
+
+
+def account_pattern(mp, ad_product, start, end, own_rows=()):
+    """ROAS index by weekday x hour and by hour for the rest of the account (own campaign subtracted)."""
+    acc = {k: list(v) for k, v in _account_sums(mp, ad_product, start, end).items()}
+    for r in own_rows:
+        a = acc.get((r['date'].weekday(), r['hour']))
+        if a:
+            a[0] -= float(r['cost']); a[1] -= float(r['sales']); a[2] -= int(r['clicks'])
+    cost = sum(max(0, a[0]) for a in acc.values()); sales = sum(max(0, a[1]) for a in acc.values())
+    clicks = sum(max(0, a[2]) for a in acc.values())
+    if clicks < ACCOUNT_MIN_TOTAL or cost <= 0 or sales <= 0:
+        return None
+    R = sales / cost
+    hour = {}
+    for h in range(24):
+        c = sum(max(0, acc.get((d, h), [0, 0, 0])[0]) for d in range(7))
+        s_ = sum(max(0, acc.get((d, h), [0, 0, 0])[1]) for d in range(7))
+        k = sum(max(0, acc.get((d, h), [0, 0, 0])[2]) for d in range(7))
+        hour[h] = (s_ / c) / R if k >= ACCOUNT_MIN_CLICKS and c > 0 else 1.0
+    cell = [[((max(0, acc[(d, h)][1]) / acc[(d, h)][0]) / R
+              if (d, h) in acc and acc[(d, h)][2] >= ACCOUNT_MIN_CLICKS and acc[(d, h)][0] > 0 else hour[h])
+             for h in range(24)] for d in range(7)]
+    return {'hour': hour, 'cell': cell, 'roas': round(R, 2), 'clicks': clicks,
+            'scope': f'{mp.upper()} {ad_product.upper()}, other campaigns'}
+
+
+def _bid_grid(rows, lo, hi, pattern=None):
     hours = ins.grid(rows, by_weekday=False)
     cells = ins.grid(rows, by_weekday=True)
     tot = ins.totals(rows)
@@ -72,8 +126,19 @@ def _bid_grid(rows, lo, hi):
         shrunk = (v['sales'] + prior * R) / (v['cost'] + prior)
         return (shrunk / R) ** DAMPING
 
-    hod = {h: mult(hours.get((None, h))) for h in range(24)}
-    raw = [[(mult(cells.get((d, h))) or hod[h] or 1.0) for h in range(24)] for d in range(7)]
+    if pattern:
+        w = ACCOUNT_PRIOR_CLICKS * cpc
+
+        def shrink(v, mean):
+            v = v or {'sales': 0, 'cost': 0}
+            return (v['sales'] + w * mean) / (v['cost'] + w)
+        hour_roas = {h: shrink(hours.get((None, h)), R * pattern['hour'][h]) for h in range(24)}
+        raw = [[(shrink(cells.get((d, h)), hour_roas[h] * pattern['cell'][d][h] / (pattern['hour'][h] or 1)) / R) ** DAMPING
+                for h in range(24)] for d in range(7)]
+        hod = {h: mult(hours.get((None, h))) for h in range(24)}
+    else:
+        hod = {h: mult(hours.get((None, h))) for h in range(24)}
+        raw = [[(mult(cells.get((d, h))) or hod[h] or 1.0) for h in range(24)] for d in range(7)]
     # spend-neutral scaling
     cost = [[(cells.get((d, h)) or {}).get('cost', 0) for h in range(24)] for d in range(7)]
     tc = sum(map(sum, cost))
@@ -81,8 +146,12 @@ def _bid_grid(rows, lo, hi):
     k = tc / wm if wm else 1.0
     g = [[min(hi, max(lo, _r(raw[d][h] * k))) for h in range(24)] for d in range(7)]
     moved = sum(1 for d in range(7) for h in range(24) if g[d][h] != 1.0)
-    return g, {'campaign_roas': round(R, 2), 'scale': round(k, 3), 'cells_moved': moved,
-               'hours_with_evidence': sum(1 for v in hod.values() if v is not None)}
+    ev = {'campaign_roas': round(R, 2), 'scale': round(k, 3), 'cells_moved': moved,
+          'hours_with_evidence': sum(1 for v in hod.values() if v is not None)}
+    if pattern:
+        ev['pattern'] = {'scope': pattern['scope'], 'roas': pattern['roas'], 'clicks': pattern['clicks'],
+                         'hour_index': [round(pattern['hour'][h], 2) for h in range(24)]}
+    return g, ev
 
 
 def _pause_grid(rows):
@@ -154,7 +223,7 @@ def _placement_grid(mp, campaign, start, end):
 
 
 def recommend(mp: str, campaign_id: str, days: int = 56, today: date | None = None,
-              min_multiplier=0.5, max_multiplier=1.5, target_acos=None) -> dict:
+              min_multiplier=0.5, max_multiplier=1.5, target_acos=None, use_pattern=True) -> dict:
     from .models import AdsCampaign
     start, end = ins.window(days, today)
     rows = list(ins.hourly_rows(mp, start, end, campaign_ids=[campaign_id]))
@@ -166,7 +235,8 @@ def recommend(mp: str, campaign_id: str, days: int = 56, today: date | None = No
     warnings = []
     if tot['days'] < MIN_WINDOW_DAYS:
         warnings.append(f'Only {tot["days"]} days with activity; recommendations need {MIN_WINDOW_DAYS}+.')
-    bid, bid_ev = _bid_grid(rows, float(min_multiplier), float(max_multiplier)) if rows else (None, {'reason': 'no data'})
+    pattern = account_pattern(mp, c.ad_product, start, end, rows) if (use_pattern and c and rows) else None
+    bid, bid_ev = _bid_grid(rows, float(min_multiplier), float(max_multiplier), pattern) if rows else (None, {'reason': 'no data'})
     pause, dead = _pause_grid(rows)
     topup, top_ev = _topup(mp, rows, c.budget if c else None, target_roas)
     plc, plc_ev = _placement_grid(mp, c, start, end)

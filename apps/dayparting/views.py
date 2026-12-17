@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import date
 
 from django.contrib.auth.decorators import login_required
 from django.db.models import Avg, Count, Min, Max
@@ -35,6 +36,35 @@ def _args(request):
     return allowed, mp, days, ads or ['sp', 'sb', 'sd']
 
 
+STRATEGY_LABELS = {
+    'LEGACY_FOR_SALES': 'Dynamic bids – down only',
+    'AUTO_FOR_SALES': 'Dynamic bids – up and down',
+    'MANUAL': 'Fixed bids',
+    'RULE_BASED': 'Rule-based bidding (Amazon)',
+    'MAXIMIZE_IMMEDIATE_SALES': 'Maximise immediate sales',
+    'MAXIMIZE_NEW_TO_BRAND_CUSTOMERS': 'Maximise new-to-brand customers',
+    'cpc': 'Cost per click', 'vcpm': 'Cost per 1,000 viewable impressions',
+}
+
+
+def _range(request):
+    """(start, end, days, custom, qs): a custom calendar range when valid, else the preset window."""
+    _, _, days, _ = _args(request)
+    r = ins.parse_range(request.GET.get('start'), request.GET.get('end'))
+    if r:
+        return r[0], r[1], days, True, f'start={r[0].isoformat()}&end={r[1].isoformat()}'
+    start, end = ins.window(days)
+    return start, end, days, False, f'days={days}'
+
+
+def _range_ctx(request, mp):
+    start, end, days, custom, qs = _range(request)
+    first = ins.earliest_hourly(mp)
+    return {'days': days, 'day_options': DAYS, 'custom': custom, 'range_qs': qs,
+            'range_start': start.isoformat(), 'range_end': end.isoformat(),
+            'min_date': first.isoformat() if first else '', 'max_date': date.today().isoformat()}
+
+
 def _grid_json(g: dict) -> list:
     return [{'d': d, 'h': h, **v} for (d, h), v in sorted(g.items(), key=lambda x: (x[0][0] or 0, x[0][1]))]
 
@@ -44,14 +74,14 @@ def _grid_json(g: dict) -> list:
 def overview(request):
     allowed, mp, days, ads = _args(request)
     return render(request, 'dayparting/overview.html',
-                  {'allowed_marketplaces': allowed, 'marketplace': mp, 'days': days, 'day_options': DAYS})
+                  {'allowed_marketplaces': allowed, 'marketplace': mp, **_range_ctx(request, mp)})
 
 
 @login_required
 @permission_required('can_view_ppc')
 def api_overview(request):
     _, mp, days, ads = _args(request)
-    start, end = ins.window(days)
+    start, end, _, custom, _ = _range(request)
     rows = list(ins.hourly_rows(mp, start, end, ad_products=ads))
     by_hour = ins.grid(rows, by_weekday=False)
     tot_sales = ins.total_sales_by_hour(mp, start, end)
@@ -67,11 +97,13 @@ def api_overview(request):
     plc = ins.grid(plc_rows, by_weekday=False, key='placement')
     placements = defaultdict(list)
     for (p, _, h), v in sorted(plc.items(), key=lambda x: (x[0][0], x[0][2])):
-        if p:
+        if p and p != 'other':          # unattributed placement: tiny spend, misleading ROAS
             placements[p].append({'h': h, 'cost': v['cost'], 'roas': v['roas'], 'confidence': v['confidence']})
     return JsonResponse({
-        'marketplace': mp, 'start': start.isoformat(), 'end': end.isoformat(),
+        'marketplace': mp, 'start': start.isoformat(), 'end': end.isoformat(), 'custom': custom,
         'placement_from': max(start, ins.v2_complete_from()).isoformat(),
+        'placement_available': end >= ins.v2_complete_from(),
+        'budget_window': [d.isoformat() for d in ins.recent_budget_window()],
         'totals': ins.totals(rows), 'grid': _grid_json(ins.grid(rows)), 'hours': hours,
         'placements': placements, 'campaigns': ins.campaign_table(mp, start, end, ads),
     })
@@ -86,7 +118,7 @@ def campaign(request, mp, campaign_id):
     c = AdsCampaign.objects.filter(marketplace=mp, campaign_id=campaign_id).first()
     return render(request, 'dayparting/campaign.html', {
         'allowed_marketplaces': allowed, 'marketplace': mp, 'campaign_id': campaign_id,
-        'campaign': c, 'days': days, 'day_options': DAYS})
+        'campaign': c, **_range_ctx(request, mp)})
 
 
 @login_required
@@ -95,7 +127,7 @@ def api_campaign(request, mp, campaign_id):
     allowed, _, days, _ = _args(request)
     if mp not in allowed:
         raise Http404
-    start, end = ins.window(days)
+    start, end, _, custom, _ = _range(request)
     rows = list(ins.hourly_rows(mp, start, end, campaign_ids=[campaign_id]))
     plc_rows = list(ins.hourly_rows(mp, max(start, ins.v2_complete_from()), end,
                                     campaign_ids=[campaign_id], by_placement=True))
@@ -106,17 +138,21 @@ def api_campaign(request, mp, campaign_id):
     changes = list(AdsSettingChange.objects.filter(marketplace=mp, campaign_id=campaign_id)
                    .order_by('-observed_at')[:30]
                    .values('observed_at', 'entity_type', 'entity_id', 'field', 'old_value', 'new_value', 'source'))
-    bo = ins.budget_out(mp, start, end, [campaign_id]).get(campaign_id, {})
+    bw = ins.recent_budget_window()
+    bo = ins.budget_out(mp, *bw, [campaign_id]).get(campaign_id, {})
     plc = ins.grid(plc_rows, by_weekday=False, key='placement')
     return JsonResponse({
-        'start': start.isoformat(), 'end': end.isoformat(),
+        'start': start.isoformat(), 'end': end.isoformat(), 'custom': custom,
+        'placement_available': end >= ins.v2_complete_from(),
         'totals': ins.totals(rows), 'grid': _grid_json(ins.grid(rows)),
         'hours': _grid_json(ins.grid(rows, by_weekday=False)),
-        'placements': [{'p': p, 'h': h, **v} for (p, _, h), v in sorted(plc.items(), key=lambda x: (x[0][0], x[0][2])) if p],
+        'placements': [{'p': p, 'h': h, **v} for (p, _, h), v in sorted(plc.items(), key=lambda x: (x[0][0], x[0][2]))
+                       if p and p != 'other'],
         'settings': None if not c else {
             'name': c.name, 'ad_product': c.ad_product, 'state': c.state,
             'budget': float(c.budget) if c.budget is not None else None, 'budget_type': c.budget_type,
-            'strategy': c.bidding_strategy, 'placement_top': c.placement_top, 'placement_rest': c.placement_rest,
+            'strategy': c.bidding_strategy, 'strategy_label': STRATEGY_LABELS.get(c.bidding_strategy or '', c.bidding_strategy),
+            'placement_top': c.placement_top, 'placement_rest': c.placement_rest,
             'placement_product': c.placement_product, 'audience_adjustments': c.audience_adjustments,
             'start_date': c.start_date, 'end_date': c.end_date, 'synced_at': c.synced_at,
             'last_change_at': c.last_change_at, 'last_change_source': c.last_change_source},
@@ -124,7 +160,7 @@ def api_campaign(request, mp, campaign_id):
                   'lo': float(b['lo']) if b['lo'] is not None else None,
                   'hi': float(b['hi']) if b['hi'] is not None else None} for b in bids],
         'changes': changes,
-        'budget_out': {k: v for k, v in bo.items() if k != 'out_hours'},
+        'budget_out': {**{k: v for k, v in bo.items() if k != 'out_hours'}, 'window': [d.isoformat() for d in bw]},
     })
 
 

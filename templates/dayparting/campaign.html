@@ -1,14 +1,10 @@
 {% extends "base/base.html" %}
 {% block title %}Dayparting · {{ campaign.name|default:campaign_id }}{% endblock %}
 {% block nav_dayparting %}active{% endblock %}
-{% block page_title %}<a href="{% url 'dayparting:overview' %}?mp={{ marketplace }}&days={{ days }}" style="color:inherit">Dayparting</a> · {{ campaign.name|default:campaign_id }}{% endblock %}
+{% block page_title %}<a href="{% url 'dayparting:overview' %}?mp={{ marketplace }}&{{ range_qs }}" style="color:inherit">Dayparting</a> · {{ campaign.name|default:campaign_id }}{% endblock %}
 
 {% block topbar_controls %}
-<div class="date-bar">
-  {% for d in day_options %}
-  <a class="date-btn {% if d == days %}active{% endif %}" href="?days={{ d }}">{{ d }} days</a>
-  {% endfor %}
-</div>
+{% include "dayparting/_range.html" %}
 {% endblock %}
 
 {% block content %}
@@ -39,12 +35,12 @@
     <div class="dp-hm" id="dpHeatAll"></div>
   </div>
 
+  {% include "dayparting/_schedule.html" %}
+
   <div class="dp-card">
-    <h3>ROAS by placement and hour</h3><p class="dp-sub">From 9 Dec 2026, when placement data became complete.</p>
+    <h3>ROAS by placement and hour</h3><p class="dp-sub" id="dpPlcSub">From 9 Dec 2026, when placement data became complete.</p>
     <div style="height:220px"><canvas id="dpPlc"></canvas></div>
   </div>
-
-  {% include "dayparting/_schedule.html" %}
 
   <div class="dp-card">
     <h3>Change history</h3>
@@ -63,9 +59,10 @@ const money = v => v===null||v===undefined ? '–' : Number(v).toLocaleString(un
 const SRC = {pulse:['Pulse','good'], manual:['Outside Pulse','warn'], first_seen:['First seen','']};
 
 async function load(){
-  DATA = await dpGet(`{% url 'dayparting:api_campaign' marketplace campaign_id %}?days={{ days }}`);
+  DATA = await dpGet(`{% url 'dayparting:api_campaign' marketplace campaign_id %}?{{ range_qs|escapejs }}`);
   const t = DATA.totals;
-  document.getElementById('dpWindow').textContent = `${DATA.start} to ${DATA.end} · ${t.days} days with activity`;
+  document.getElementById('dpWindow').textContent = `${DATA.start} to ${DATA.end} · ${t.days} days with activity` + (DATA.custom ? ' · custom range (orders from the last 3 days are still being attributed)' : '');
+  document.getElementById('dpPlcSub').textContent = DATA.placement_available ? 'From 9 Dec 2026, when placement data became complete. Unattributed "other" placement is left out.' : 'No placement data in this range: placement splits start on 9 Dec 2026.';
   document.getElementById('dpKpis').innerHTML = [['Spend',money(t.cost),'blue'],['Sales',money(t.sales),'green'],['ROAS',t.roas??'–','gold'],
      ['ACoS',t.acos!==null?t.acos+'%':'–','red'],['CVR',t.cvr!==null?t.cvr+'%':'–','cyan'],['Clicks',t.clicks,'navy']]
      .map(([l,v,c])=>`<div class="kpi-card ${c}"><div class="kpi-label">${l}</div><div class="kpi-val">${v}</div></div>`).join('');
@@ -75,8 +72,8 @@ async function load(){
     document.getElementById('dpSynced').textContent = `Read from Amazon ${new Date(s.synced_at).toLocaleString()} · last change ${s.last_change_at? new Date(s.last_change_at).toLocaleString():'–'} (${(SRC[s.last_change_source]||['–'])[0]})`;
     const bo = DATA.budget_out;
     const rows = [['Type', s.ad_product.toUpperCase()], ['State', s.state], ['Daily budget', money(s.budget)],
-      ['Budget ran out', bo.days_observed? `${bo.days_out} of ${bo.days_observed} days${bo.median_out_hour!==null? ' · usually ~'+bo.median_out_hour+':00':''}` : 'no polls yet'],
-      ['Bidding strategy', s.strategy||'–'], ['Top of search', s.placement_top!==null? s.placement_top+'%':'–'],
+      ['Budget ran out (last 14 days)', bo.days_observed? `${bo.days_out} of ${bo.days_observed} days polled${bo.median_out_hour!==null? ' · usually ~'+bo.median_out_hour+':00':''}` : 'no polls yet'],
+      ['Bidding strategy', s.strategy_label ? `${s.strategy_label} <span class="dp-sub">${s.strategy}</span>` : '–'], ['Top of search', s.placement_top!==null? s.placement_top+'%':'–'],
       ['Rest of search', s.placement_rest!==null? s.placement_rest+'%':'–'], ['Product pages', s.placement_product!==null? s.placement_product+'%':'–'],
       ['Audience adjustments', (s.audience_adjustments||[]).map(a=>'+'+a.percentage+'%').join(', ')||'none'],
       ['Runs', `${s.start_date||'–'} → ${s.end_date||'no end date'}`]];
@@ -90,7 +87,8 @@ async function load(){
 }
 function dpDraw(){ if(!DATA) return; const m=msel.value, ref=DATA.totals[m];
   dpHeatmap(document.getElementById('dpHeat'), DATA.grid, m, ref);
-  dpHeatmap(document.getElementById('dpHeatAll'), DATA.hours, m, ref); }
+  dpHeatmap(document.getElementById('dpHeatAll'), DATA.hours, m, ref);
+  if(typeof scPerf==='function') scPerf(); }
 function plc(){
   const labels=[...Array(24).keys()].map(h=>h+':00'), names={top:'Top of search',rest:'Rest of search',product:'Product pages',other:'Other'};
   const cols={top:'#067D62',rest:'#007185',product:'#FF9900',other:'#8D9096'}, by={};

@@ -6,14 +6,10 @@
 {% block topbar_controls %}
 <div class="mp-selector">
   {% for mp in allowed_marketplaces %}
-  <a class="mp-btn {% if mp == marketplace %}active{% endif %}" href="?mp={{ mp }}&days={{ days }}">{{ mp|upper }}</a>
+  <a class="mp-btn {% if mp == marketplace %}active{% endif %}" href="?mp={{ mp }}&{{ range_qs }}">{{ mp|upper }}</a>
   {% endfor %}
 </div>
-<div class="date-bar">
-  {% for d in day_options %}
-  <a class="date-btn {% if d == days %}active{% endif %}" href="?mp={{ marketplace }}&days={{ d }}">{{ d }} days</a>
-  {% endfor %}
-</div>
+{% include "dayparting/_range.html" with mp_param=marketplace %}
 {% endblock %}
 
 {% block content %}
@@ -64,7 +60,7 @@
 
   <div class="dp-card">
     <h3>Campaigns</h3>
-    <p class="dp-sub">Best and worst hours use only hours with 30+ clicks. Budget-out is the median local hour a campaign hit 100% of its budget, from Pulse's budget polls.</p>
+    <p class="dp-sub">Best and worst hours use only hours with 30+ clicks. Budget-out is the median local hour a campaign hit 100% of its budget, from Pulse's budget polls over the last 14 days (whatever range is selected).</p>
     <div style="overflow-x:auto"><table class="dp-tbl" id="dpCamps"></table></div>
   </div>
 </div>
@@ -72,7 +68,7 @@
 
 {% block extra_js %}
 <script>
-const MP = '{{ marketplace }}', DAYS_SEL = {{ days }};
+const MP = '{{ marketplace }}', RANGE_QS = '{{ range_qs|escapejs }}';
 let DATA = null, CH1 = null, CH2 = null;
 const msel = document.getElementById('dpMetric');
 Object.entries(DP_METRICS).forEach(([k,v])=>{ const o=document.createElement('option'); o.value=k; o.textContent=v; msel.appendChild(o); });
@@ -81,9 +77,10 @@ const hl = a => (a||[]).map(h=>h+':00').join(', ') || '–';
 
 async function dpLoad(){
   const ads = document.getElementById('dpAds').value;
-  DATA = await dpGet(`{% url 'dayparting:api_overview' %}?mp=${MP}&days=${DAYS_SEL}&ad=${ads}`);
+  DATA = await dpGet(`{% url 'dayparting:api_overview' %}?mp=${MP}&${RANGE_QS}&ad=${ads}`);
   const t = DATA.totals;
-  document.getElementById('dpWindow').textContent = `${DATA.start} to ${DATA.end} (${t.days} days with data; the last 3 days are left out while orders are still attributed).`;
+  document.getElementById('dpWindow').textContent = `${DATA.start} to ${DATA.end} (${t.days} days with data; ` +
+    (DATA.custom ? 'custom range: orders in the last 3 days are still being attributed, so recent ROAS reads low).' : 'the last 3 days are left out while orders are still attributed).');
   const k = [['Ad spend', money(t.cost), 'blue'], ['Ad sales', money(t.sales), 'green'], ['ROAS', t.roas ?? '–', 'gold'],
              ['ACoS', t.acos!==null? t.acos+'%':'–', 'red'], ['CVR', t.cvr!==null? t.cvr+'%':'–', 'cyan'], ['CPC', t.cpc ?? '–', 'navy']];
   document.getElementById('dpKpis').innerHTML = k.map(([l,v,c])=>`<div class="kpi-card ${c}"><div class="kpi-label">${l}</div><div class="kpi-val">${v}</div></div>`).join('');
@@ -100,7 +97,7 @@ function dpCharts(){
     options:{maintainAspectRatio:false, interaction:{mode:'index',intersect:false}}});
   const P = DATA.placements, names = {top:'Top of search', rest:'Rest of search', product:'Product pages', other:'Other'};
   const cols = {top:'#067D62', rest:'#007185', product:'#FF9900', other:'#8D9096'};
-  document.getElementById('dpPlcSub').textContent = `SP + SB, from ${DATA.placement_from} (placement data is complete from 9 Dec 2026). Dashed points have under 30 clicks.`;
+  document.getElementById('dpPlcSub').textContent = DATA.placement_available ? `SP + SB, from ${DATA.placement_from} (placement data is complete from 9 Dec 2026). Dashed points have under 30 clicks. Unattributed "other" placement is left out.` : 'No placement data in this range: placement splits start on 9 Dec 2026.';
   if(CH2) CH2.destroy();
   CH2 = new Chart(document.getElementById('dpPlc'), {type:'line', data:{labels, datasets:Object.keys(P).map(p=>{
       const by={}; P[p].forEach(x=>by[x.h]=x);
@@ -115,7 +112,7 @@ function dpTable(){
   rows.forEach(r=>{
     const bo = r.budget_days_observed ? `${r.budget_out_days}/${r.budget_days_observed} days${r.budget_out_hour!==null?' · ~'+r.budget_out_hour+':00':''}` : '<span class="dp-sub">no polls yet</span>';
     const st = r.state==='enabled'?'good':(r.state==='paused'?'warn':'');
-    h += `<tr><td><a href="/dayparting/campaign/${MP}/${r.campaign_id}/?days=${DAYS_SEL}">${r.name || r.campaign_id}</a></td>
+    h += `<tr><td><a href="/dayparting/campaign/${MP}/${r.campaign_id}/?${RANGE_QS}">${r.name || r.campaign_id}</a></td>
       <td>${r.ad_product.toUpperCase()}</td><td><span class="dp-pill ${st}">${r.state||'?'}</span></td>
       <td>${r.budget!==null? money(r.budget):'–'}</td><td>${money(r.cost)}</td><td>${money(r.sales)}</td>
       <td>${r.roas??'–'}</td><td>${r.acos!==null? r.acos+'%':'–'}</td><td>${hl(r.best_hours)}</td><td>${hl(r.worst_hours)}</td>
