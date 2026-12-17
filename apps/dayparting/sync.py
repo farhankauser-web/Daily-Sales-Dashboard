@@ -150,3 +150,26 @@ def poll_budget_usage(mp: str, client, now=None) -> int:
                                        usage_updated_at=u['usage_updated_at']))
     AdsBudgetUsage.objects.bulk_create(rows, batch_size=1000)
     return len(rows)
+
+
+def sync_budget_rules(mp: str, client, campaign_ids=None, now=None) -> dict:
+    """Mirror Amazon budget rules for enabled campaigns (or the given ones)."""
+    from .ads_cm import CMError
+    from .models import AdsBudgetRule
+    now = now or timezone.now()
+    qs = AdsCampaign.objects.filter(marketplace=mp)
+    qs = qs.filter(campaign_id__in=campaign_ids) if campaign_ids else qs.filter(state='enabled')
+    n_rules, errors = 0, 0
+    for c in qs.only('ad_product', 'campaign_id'):
+        try:
+            rules = client.budget_rules(c.ad_product, c.campaign_id)
+        except CMError:
+            errors += 1
+            continue
+        with transaction.atomic():
+            AdsBudgetRule.objects.filter(marketplace=mp, campaign_id=c.campaign_id).delete()
+            AdsBudgetRule.objects.bulk_create([AdsBudgetRule(marketplace=mp, ad_product=c.ad_product,
+                                                             campaign_id=c.campaign_id, synced_at=now, **r)
+                                               for r in rules])
+        n_rules += len(rules)
+    return {'campaigns': qs.count(), 'rules': n_rules, 'errors': errors}

@@ -1,0 +1,122 @@
+<style>
+.sc-grid{display:grid;grid-template-columns:44px repeat(24,minmax(24px,1fr));gap:2px;font-size:10px;user-select:none}
+.sc-grid .lbl{color:var(--text2,#565959);display:flex;align-items:center;justify-content:center}
+.sc-grid .c{height:28px;border-radius:2px;display:flex;align-items:center;justify-content:center;cursor:crosshair;color:#0F1111}
+.sc-grid .c.now{outline:2px solid var(--navy,#232F3E)}
+.sc-pal{display:flex;gap:4px;flex-wrap:wrap}
+.sc-pal button{border:1px solid var(--border);background:var(--bg2,#fff);padding:3px 7px;border-radius:3px;cursor:pointer;font-size:11px;color:var(--text)}
+.sc-pal button.on{outline:2px solid var(--teal,#007185)}
+.sc-tabs button{border:none;background:none;padding:6px 10px;cursor:pointer;color:var(--text2);border-bottom:2px solid transparent}
+.sc-tabs button.on{color:var(--text);border-bottom-color:var(--teal,#007185);font-weight:600}
+.sc-find{padding:6px 10px;border-radius:4px;margin:4px 0;font-size:12px}
+.sc-find.block{background:var(--crit-weak);color:var(--crit-ink)} .sc-find.warn{background:var(--warn-weak);color:var(--warn-ink)}
+.sc-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;font-size:12px}
+.sc-kv div{background:var(--bg3,#f3f4f5);padding:6px 8px;border-radius:4px} .sc-kv b{display:block;font-size:14px}
+.sc-in{width:70px;padding:3px 5px;border:1px solid var(--border);border-radius:3px;background:var(--bg2,#fff);color:var(--text)}
+</style>
+<div class="dp-card" id="scCard">
+  <div class="dp-row" style="justify-content:space-between">
+    <div><h3>Dayparting schedule</h3><p class="dp-sub" id="scStatus">Loading…</p></div>
+    <div class="dp-row">
+      <button class="btn btn-secondary btn-sm" onclick="scRecommend()">Re-run recommendation</button>
+      <button class="btn btn-secondary btn-sm" onclick="scSave()">Save draft</button>
+      <button class="btn btn-primary btn-sm" id="scActivate" disabled title="Execution switches on in Phase 3">Activate</button>
+    </div>
+  </div>
+  <div id="scFindings"></div>
+  <div class="sc-kv" id="scEvidence" style="margin:10px 0"></div>
+  <div class="dp-row" style="margin:6px 0 10px">
+    <label><input type="checkbox" id="scUseBids"> Bid multipliers</label>
+    <label><input type="checkbox" id="scUsePause"> Pause windows</label>
+    <label><input type="checkbox" id="scUseBudget"> Budget top-up</label>
+    <label><input type="checkbox" id="scUsePlacement"> Placement adjustments</label>
+    <span class="dp-sub" style="margin:0 0 0 12px">Multiplier range <input class="sc-in" id="scMin"> – <input class="sc-in" id="scMax"></span>
+    <span class="dp-sub" style="margin:0">Target ACoS % <input class="sc-in" id="scTarget" placeholder="break-even"></span>
+  </div>
+  <div class="sc-tabs" id="scTabs"></div>
+  <div class="dp-row" style="justify-content:space-between;margin:8px 0">
+    <div class="sc-pal" id="scPal"></div>
+    <span class="dp-sub" style="margin:0">Pick a value, then click or drag across cells. Outlined cell = this hour (marketplace time).</span>
+  </div>
+  <div class="sc-grid" id="scGrid"></div>
+  <div id="scTopup" style="margin-top:12px"></div>
+  <h3 style="margin-top:16px">Bid exposure</h3>
+  <p class="dp-sub" id="scExpSub"></p>
+  <div style="overflow-x:auto"><table class="dp-tbl" id="scExp"></table></div>
+</div>
+<script>
+const SC = {data:null, tab:'bid', paint:1.0, down:false};
+const SC_URL = '/dayparting/api/schedule/{{ marketplace }}/{{ campaign_id }}/';
+function scCsrf(){ return (document.cookie.match(/csrftoken=([^;]+)/)||[])[1]||''; }
+async function scPost(url, body){ const r = await fetch(url,{method:'POST',headers:{'X-CSRFToken':scCsrf(),'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  const j = await r.json(); if(!r.ok) throw new Error(j.error||r.status); return j; }
+function scPalette(){
+  const vals = SC.tab==='bid' ? [0.5,0.6,0.7,0.8,0.9,1.0,1.1,1.2,1.3,1.4,1.5] : SC.tab==='pause' ? [false,true] : [0,10,25,50,75,100,150,200,300];
+  if(!vals.includes(SC.paint)) SC.paint = SC.tab==='bid'?1.0:(SC.tab==='pause'?true:vals[0]);
+  document.getElementById('scPal').innerHTML = vals.map(v=>`<button class="${v===SC.paint?'on':''}" onclick="SC.paint=${JSON.stringify(v)};scPalette()">${SC.tab==='pause'?(v?'Paused':'Running'):(SC.tab==='bid'?v.toFixed(2)+'×':v+'%')}</button>`).join('');
+}
+function scCellColor(v){
+  if(SC.tab==='pause') return v? 'rgba(196,0,0,.55)':'rgba(6,125,98,.15)';
+  if(SC.tab==='bid'){ const t=Math.max(-1,Math.min(1,(v-1)/0.5)); return t>=0?`rgba(6,125,98,${0.1+0.7*t})`:`rgba(196,0,0,${0.1+0.7*-t})`; }
+  return `rgba(0,113,133,${0.08+0.8*Math.min(1,v/300)})`;
+}
+function scCurGrid(){ const s=SC.data.schedule;
+  if(SC.tab==='bid') return s.bid_grid;
+  if(SC.tab==='pause'){ if(!s.pause_grid||!s.pause_grid.length) s.pause_grid=[...Array(7)].map(()=>Array(24).fill(false)); return s.pause_grid; }
+  if(!s.placement_grid[SC.tab]){ const cur = (window.CAMP_SETTINGS||{})['placement_'+SC.tab]||0; s.placement_grid[SC.tab]=[...Array(7)].map(()=>Array(24).fill(cur)); }
+  return s.placement_grid[SC.tab]; }
+function scDrawGrid(){
+  const g = scCurGrid(), now = SC.now||{};
+  let h='<div class="lbl"></div>'; for(let x=0;x<24;x++) h+=`<div class="lbl">${x}</div>`;
+  for(let d=0;d<7;d++){ h+=`<div class="lbl">${DP_DAYS[d]}</div>`;
+    for(let x=0;x<24;x++){ const v=g[d][x]; const txt = SC.tab==='pause'?(v?'⏸':''):(SC.tab==='bid'?Number(v).toFixed(2):v);
+      h+=`<div class="c ${now.d===d&&now.h===x?'now':''}" data-d="${d}" data-h="${x}" style="background:${scCellColor(v)}">${txt}</div>`; } }
+  const el=document.getElementById('scGrid'); el.innerHTML=h;
+  el.querySelectorAll('.c').forEach(c=>{ const set=()=>{ g[c.dataset.d][c.dataset.h]=SC.paint; scDrawGrid(); };
+    c.onmousedown=e=>{SC.down=true;set();e.preventDefault();}; c.onmouseenter=()=>{ if(SC.down) set(); }; });
+}
+document.addEventListener('mouseup',()=>SC.down=false);
+function scTabs(){ const t=[['bid','Bid multipliers'],['pause','Pause windows'],['top','Top of search %'],['rest','Rest of search %'],['product','Product pages %']];
+  document.getElementById('scTabs').innerHTML=t.map(([k,l])=>`<button class="${SC.tab===k?'on':''}" onclick="SC.tab='${k}';scTabs();scPalette();scDrawGrid()">${l}</button>`).join(''); }
+function scTopup(){ const s=SC.data.schedule; if(!s.topup_plan||s.topup_plan.length!==7) s.topup_plan=Array(7).fill(null);
+  document.getElementById('scTopup').innerHTML = `<h3>Budget top-up</h3><p class="dp-sub">Added once per day from the hour shown, never stacked; the base budget returns at the ads account's midnight. Daily cap <input class="sc-in" id="scDayCap" value="${s.topup_daily_cap??''}"> · monthly cap <input class="sc-in" id="scMonCap" value="${s.topup_monthly_cap??''}"></p>
+   <table class="dp-tbl"><tr><th>Day</th><th>From hour</th><th>Extra budget</th></tr>${s.topup_plan.map((t,d)=>`<tr><td>${DP_DAYS[d]}</td><td><input class="sc-in" data-k="from_hour" data-d="${d}" value="${t?t.from_hour:''}"></td><td><input class="sc-in" data-k="amount" data-d="${d}" value="${t?t.amount:''}"></td></tr>`).join('')}</table>`; }
+function scRender(j){
+  SC.data=j; const s=j.schedule;
+  if(!s){ document.getElementById('scStatus').textContent='No schedule yet. Run a recommendation to start.'; return; }
+  const by = s.created_by==='engine'?'Pulse engine':s.created_by;
+  const nc = s.next_change? ` · next change in ${s.next_change.in_hours}h (${DP_DAYS[s.next_change.weekday]} ${s.next_change.hour}:00 → ${s.next_change.paused?'paused':s.next_change.multiplier+'×'})` : '';
+  document.getElementById('scStatus').textContent = `${s.status[0].toUpperCase()+s.status.slice(1)} · version ${s.version} · by ${by} · ${new Date(s.created_at).toLocaleString()}${nc}`;
+  document.getElementById('scFindings').innerHTML = (s.conflicts||[]).map(f=>`<div class="sc-find ${f.level}">${f.level==='block'?'Blocks activation: ':''}${f.message}</div>`).join('');
+  const e=s.evidence||{}, p=e.profit||{}, x=e.expected, bev=e.bid_evidence||{}, w=e.window||{};
+  const kv=[['Window',`${w.start||'–'} → ${w.end||'–'} (${w.days_with_data||0} days)`],['Campaign ROAS',bev.campaign_roas??'–'],
+    ['Break-even ACoS',p.break_even_acos!=null?p.break_even_acos+'%':'–'],['Target ACoS',p.target_acos!=null?Number(p.target_acos).toFixed(1)+'%':'–'],
+    ['Actual ACoS',p.actual_acos!=null?p.actual_acos+'%':'–'],['Contribution profit',p.contribution_profit??'–'],
+    ['Hours with evidence',bev.hours_with_evidence!=null?bev.hours_with_evidence+' / 24':'–'],['Cells changed',bev.cells_moved??'–']];
+  if(x) kv.push(['Weekly spend (est.)',`${x.weekly_spend_before} → ${x.weekly_spend_after}`],['Weekly ad sales (est.)',`${x.weekly_sales_before} → ${x.weekly_sales_after}`]);
+  document.getElementById('scEvidence').innerHTML = kv.map(([a,b])=>`<div>${a}<b>${b}</b></div>`).join('') + ((e.warnings||[]).map(w=>`<div class="sc-find warn" style="grid-column:1/-1">${w}</div>`).join('')) + (x?`<div class="dp-sub" style="grid-column:1/-1;background:none">${x.assumption}</div>`:'');
+  ['Bids','Pause','Budget','Placement'].forEach(k=>document.getElementById('scUse'+k).checked = s['use_'+k.toLowerCase()+(k==='Bids'?'':'')]);
+  document.getElementById('scUseBids').checked=s.use_bids; document.getElementById('scMin').value=s.min_multiplier; document.getElementById('scMax').value=s.max_multiplier;
+  document.getElementById('scTarget').value=s.target_acos??'';
+  const ex=j.exposure||{}, sm=ex.summary;
+  document.getElementById('scExpSub').textContent = sm? `${sm.strategy}${sm.audience_max_pct?` · audience adjustment up to +${sm.audience_max_pct}%`:''}${sm.amazon_managed?' · '+sm.amazon_managed:''} · multiplier now ${sm.multiplier_now}×, highest this week ${sm.multiplier_week_max}×. Effective bid = the most Amazon could charge per click after placement, audience and dynamic-bid adjustments.` : '';
+  const SRC={pulse:'Pulse',manual:'Outside Pulse',first_seen:'First seen'};
+  document.getElementById('scExp').innerHTML = '<tr><th>Keyword / target</th><th>Base bid</th><th>Amazon now</th><th>Multiplier now</th><th>Adjusted bid</th><th>Effective bid now (max)</th><th>Effective bid, week max</th><th>Last change</th></tr>' +
+    ((ex.rows||[]).map(r=>`<tr><td>${r.label} <span class="dp-sub">${r.entity_type}${r.match_type?' · '+r.match_type:''}</span></td><td>${r.base_bid.toFixed(2)}</td><td>${r.current_amazon_bid.toFixed(2)}</td><td>${r.multiplier_now}×</td><td>${r.adjusted_bid_now.toFixed(2)}</td><td>${r.effective_ceiling_now!=null?r.effective_ceiling_now.toFixed(2):'Amazon-managed'}</td><td>${r.effective_ceiling_week_max!=null?r.effective_ceiling_week_max.toFixed(2):'–'}</td><td>${SRC[r.last_change_source]||'–'}</td></tr>`).join('')||'<tr><td colspan=8>No enabled bids mirrored.</td></tr>');
+  SC.now = s.now_slot || null; scTabs(); scPalette(); scDrawGrid(); scTopup();
+}
+function scCollect(){ const s=SC.data.schedule;
+  document.querySelectorAll('#scTopup input[data-d]').forEach(i=>{ const d=+i.dataset.d; const row=document.querySelectorAll(`#scTopup input[data-d="${d}"]`);
+    const fh=row[0].value, am=row[1].value; s.topup_plan[d] = (fh!==''&&am!=='')?{from_hour:+fh,amount:+am}:null; });
+  return {use_bids:document.getElementById('scUseBids').checked, use_pause:document.getElementById('scUsePause').checked,
+    use_budget:document.getElementById('scUseBudget').checked, use_placement:document.getElementById('scUsePlacement').checked,
+    bid_grid:s.bid_grid, pause_grid:s.pause_grid, placement_grid:s.placement_grid, topup_plan:s.topup_plan.some(Boolean)?s.topup_plan:[],
+    min_multiplier:document.getElementById('scMin').value, max_multiplier:document.getElementById('scMax').value,
+    target_acos:document.getElementById('scTarget').value, topup_daily_cap:(document.getElementById('scDayCap')||{}).value,
+    topup_monthly_cap:(document.getElementById('scMonCap')||{}).value}; }
+async function scLoad(){ scRender(await dpGet(SC_URL)); }
+async function scRecommend(){ try{ scRender(await scPost(SC_URL+'recommend/')); }catch(e){ alertBox('Recommendation: '+e.message); } }
+async function scSave(){ if(!SC.data||!SC.data.schedule) return; try{ scRender(await scPost(SC_URL+'save/', scCollect())); }catch(e){ alertBox('Not saved: '+e.message); } }
+function alertBox(m){ const f=document.getElementById('scFindings'); f.insertAdjacentHTML('afterbegin',`<div class="sc-find block">${m}</div>`); }
+scLoad();
+</script>

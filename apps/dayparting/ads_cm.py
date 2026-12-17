@@ -160,6 +160,11 @@ class CMClient:
                 errors.append(f'{name}: {e}')
         return out, errors
 
+    # ── budget rules ────────────────────────────────────────────────────
+    def budget_rules(self, ad_product: str, campaign_id: str) -> list[dict]:
+        j = self.request('GET', f'/{ad_product}/campaigns/{campaign_id}/budgetRules')
+        return [norm_budget_rule(r) for r in (j.get('associatedRules') or [])]
+
     # ── budget usage ────────────────────────────────────────────────────
     def budget_usage(self, ad_product: str, campaign_ids: list[str]) -> list[dict]:
         out = []
@@ -240,3 +245,12 @@ def norm_sp_target(t):   return _bid('sp', 'target', t['targetId'], t['campaignI
 def norm_sb_keyword(k):  return _bid('sb', 'keyword', k['keywordId'], k['campaignId'], k.get('adGroupId'), k.get('keywordText'), k.get('matchType'), k.get('state'), k.get('bid'))
 def norm_sd_adgroup(a):  return _bid('sd', 'adgroup', a['adGroupId'], a['campaignId'], a['adGroupId'], a.get('name'), '', a.get('state'), a.get('defaultBid'))
 def norm_sd_target(t):   return _bid('sd', 'target', t['targetId'], t['campaignId'], t.get('adGroupId'), _expr(t.get('resolvedExpression') or t.get('expression')), t.get('expressionType'), t.get('state'), t.get('bid'))
+
+
+def norm_budget_rule(r: dict) -> dict:
+    d = r.get('ruleDetails') or {}
+    inc = (d.get('budgetIncreaseBy') or {}).get('value')
+    return {'rule_id': str(r.get('ruleId') or d.get('name') or ''), 'name': d.get('name') or '',
+            'rule_type': d.get('ruleType') or ('PERFORMANCE' if d.get('performanceMeasureCondition') else 'SCHEDULE'),
+            'state': r.get('ruleState') or '', 'status': r.get('ruleStatus') or '',
+            'increase_pct': Decimal(str(inc)) if inc is not None else None, 'details': r}

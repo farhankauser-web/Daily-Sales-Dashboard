@@ -60,6 +60,8 @@ MAILTO=""
 # Dayparting Phase 1 (read-only): campaign settings/bids hourly, budget usage every 15 min.
 5 * * * *    cd $APP && $PYTHON $MANAGE sync_ads_settings                     >> $LOG/dayparting.log 2>&1
 */15 * * * * cd $APP && $PYTHON $MANAGE poll_budget_usage                     >> $LOG/dayparting.log 2>&1
+20 4 * * *   cd $APP && $PYTHON $MANAGE sync_budget_rules                     >> $LOG/dayparting.log 2>&1
+40 5 * * *   cd $APP && $PYTHON $MANAGE recommend_dayparting --min-spend 50    >> $LOG/dayparting.log 2>&1
 # AMS v2 (ads-performance, SQS → S3 Parquet). Lock-protected; prune once a day.
 */5 * * * *  cd $APP && $PYTHON $MANAGE ingest_ams_v2 --max-messages 500     >> $LOG/ams_v2.log 2>&1
 50 4 * * *   cd $APP && $PYTHON $MANAGE ingest_ams_v2 --max-messages 0 --prune >> $LOG/ams_v2.log 2>&1

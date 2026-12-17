@@ -9,6 +9,8 @@ Source labels on every change:
                an Amazon budget rule)
   pulse      — Pulse made the change (Phase 3; matched against its change log)
 """
+from decimal import Decimal
+
 from django.db import models
 
 AD_PRODUCTS = [('sp', 'Sponsored Products'), ('sb', 'Sponsored Brands'), ('sd', 'Sponsored Display')]
@@ -104,3 +106,84 @@ class AdsBudgetUsage(models.Model):
         db_table = 'dp_ads_budget_usage'
         indexes = [models.Index(fields=['marketplace', 'campaign_id', '-observed_at'], name='dp_bu_mp_camp'),
                    models.Index(fields=['marketplace', '-observed_at'], name='dp_bu_mp_time')]
+
+
+class AdsBudgetRule(models.Model):
+    """An Amazon budget rule attached to a campaign (schedule- or performance-based)."""
+    marketplace  = models.CharField(max_length=8)
+    ad_product   = models.CharField(max_length=4)
+    campaign_id  = models.CharField(max_length=32)
+    rule_id      = models.CharField(max_length=64)
+    name         = models.CharField(max_length=256, blank=True)
+    rule_type    = models.CharField(max_length=24, blank=True, help_text='SCHEDULE | PERFORMANCE')
+    state        = models.CharField(max_length=24, blank=True)
+    status       = models.CharField(max_length=24, blank=True, help_text="Amazon's ACTIVE / EXPIRED / PENDING")
+    increase_pct = models.DecimalField(max_digits=8, decimal_places=2, null=True)
+    details      = models.JSONField(default=dict)
+    synced_at    = models.DateTimeField()
+
+    class Meta:
+        db_table = 'dp_ads_budget_rule'
+        unique_together = [['marketplace', 'campaign_id', 'rule_id']]
+
+
+def blank_grid(value=1.0):
+    return [[value] * 24 for _ in range(7)]
+
+
+class DaypartSchedule(models.Model):
+    """
+    A campaign's weekly dayparting schedule (7 days x 24 local hours).
+
+    status:
+      recommended — written by the engine, not yet reviewed
+      draft       — edited by a person, not active
+      active      — Pulse executes it every hour (Phase 3)
+      paused      — kept, not executed; the campaign is back on its base
+      superseded  — replaced by a newer recommendation or version
+
+    Bids are always base x multiplier: the grid holds multipliers, never bids.
+    """
+    STATUS = [('recommended', 'Recommended'), ('draft', 'Draft'), ('active', 'Active'),
+              ('paused', 'Paused'), ('superseded', 'Superseded')]
+    marketplace   = models.CharField(max_length=8)
+    ad_product    = models.CharField(max_length=4, choices=AD_PRODUCTS)
+    campaign_id   = models.CharField(max_length=32)
+    status        = models.CharField(max_length=12, choices=STATUS, default='recommended')
+    version       = models.PositiveIntegerField(default=1)
+
+    use_bids      = models.BooleanField(default=True)
+    use_budget    = models.BooleanField(default=False)
+    use_pause     = models.BooleanField(default=False)
+    use_placement = models.BooleanField(default=False)
+
+    bid_grid       = models.JSONField(default=blank_grid, help_text='7x24 multipliers, Mon=0')
+    pause_grid     = models.JSONField(default=list, blank=True, help_text='7x24 booleans; True = paused')
+    placement_grid = models.JSONField(default=dict, blank=True,
+                                      help_text='{"top"|"rest"|"product": 7x24 percentages}')
+    topup_plan     = models.JSONField(default=list, blank=True,
+                                      help_text='7 entries: {"from_hour": h, "amount": x} or null')
+
+    min_multiplier  = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal('0.50'))
+    max_multiplier  = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal('1.50'))
+    topup_daily_cap   = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    topup_monthly_cap = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    target_acos     = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True,
+                                          help_text='Override, %; blank = break-even ACoS')
+
+    evidence     = models.JSONField(default=dict, blank=True,
+                                    help_text='Window, cell stats, break-even, expected impact, warnings')
+    conflicts    = models.JSONField(default=list, blank=True, help_text='Blocking / warning findings at last check')
+    created_at   = models.DateTimeField(auto_now_add=True)
+    updated_at   = models.DateTimeField(auto_now=True)
+    created_by   = models.CharField(max_length=128, blank=True, help_text="'engine' or a user's email")
+    approved_by  = models.CharField(max_length=128, blank=True)
+    activated_at = models.DateTimeField(null=True, blank=True)
+    paused_at    = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'dp_schedule'
+        indexes = [models.Index(fields=['marketplace', 'campaign_id', 'status'], name='dp_sched_mp_camp')]
+
+    def __str__(self):
+        return f'{self.marketplace} {self.campaign_id} v{self.version} {self.status}'

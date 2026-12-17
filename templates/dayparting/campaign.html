@@ -44,6 +44,8 @@
     <div style="height:220px"><canvas id="dpPlc"></canvas></div>
   </div>
 
+  {% include "dayparting/_schedule.html" %}
+
   <div class="dp-card">
     <h3>Change history</h3>
     <p class="dp-sub">Every change Pulse's hourly sync has seen on this campaign, and who made it.</p>
@@ -67,7 +69,7 @@ async function load(){
   document.getElementById('dpKpis').innerHTML = [['Spend',money(t.cost),'blue'],['Sales',money(t.sales),'green'],['ROAS',t.roas??'–','gold'],
      ['ACoS',t.acos!==null?t.acos+'%':'–','red'],['CVR',t.cvr!==null?t.cvr+'%':'–','cyan'],['Clicks',t.clicks,'navy']]
      .map(([l,v,c])=>`<div class="kpi-card ${c}"><div class="kpi-label">${l}</div><div class="kpi-val">${v}</div></div>`).join('');
-  const s = DATA.settings;
+  const s = DATA.settings; window.CAMP_SETTINGS = s || {};
   if(!s){ document.getElementById('dpSettings').innerHTML = '<tr><td>Not synced from Amazon yet.</td></tr>'; }
   else {
     document.getElementById('dpSynced').textContent = `Read from Amazon ${new Date(s.synced_at).toLocaleString()} · last change ${s.last_change_at? new Date(s.last_change_at).toLocaleString():'–'} (${(SRC[s.last_change_source]||['–'])[0]})`;
