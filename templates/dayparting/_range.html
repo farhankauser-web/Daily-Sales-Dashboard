@@ -1,0 +1,21 @@
+{# Preset windows plus a calendar range. `mp_param` is set on the overview so the marketplace is kept. #}
+<style>
+.dp-range{display:flex;align-items:center;gap:4px;border:1px solid var(--border2);border-radius:var(--r);padding:1px 4px;background:var(--bg2)}
+.dp-range.active{border-color:var(--orange);box-shadow:0 0 0 1px var(--orange)}
+.dp-range input[type=date]{border:none;background:transparent;color:var(--text);font:inherit;font-size:11px;padding:3px 2px}
+.dp-range span{font-size:11px;color:var(--text2)}
+.dp-range button{border:none;background:var(--bg3);color:var(--text);font-size:11px;padding:3px 8px;border-radius:3px;cursor:pointer}
+.dp-range.active button{background:var(--orange);color:#fff}
+</style>
+<div class="date-bar">
+  {% for d in day_options %}
+  <a class="date-btn {% if d == days and not custom %}active{% endif %}" href="?{% if mp_param %}mp={{ mp_param }}&{% endif %}days={{ d }}">{{ d }} days</a>
+  {% endfor %}
+</div>
+<form class="dp-range {% if custom %}active{% endif %}" method="get" title="Pick any date range with hourly data">
+  {% if mp_param %}<input type="hidden" name="mp" value="{{ mp_param }}">{% endif %}
+  <input type="date" name="start" value="{{ range_start }}" {% if min_date %}min="{{ min_date }}"{% endif %} max="{{ max_date }}" required>
+  <span>→</span>
+  <input type="date" name="end" value="{{ range_end }}" {% if min_date %}min="{{ min_date }}"{% endif %} max="{{ max_date }}" required>
+  <button type="submit">{% if custom %}Custom{% else %}Apply{% endif %}</button>
+</form>

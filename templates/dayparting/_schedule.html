@@ -20,7 +20,7 @@
     <div class="dp-row">
       <button class="btn btn-secondary btn-sm" onclick="scRecommend()">Re-run recommendation</button>
       <button class="btn btn-secondary btn-sm" onclick="scSave()">Save draft</button>
-      <button class="btn btn-primary btn-sm" id="scActivate" disabled onclick="scAskActivate()">Activate</button>
+      <button class="btn btn-primary btn-sm" id="scActivate" disabled style="display:none" onclick="scAskActivate()">Activate</button>
       <button class="btn btn-secondary btn-sm" id="scPause" style="display:none" onclick="scPauseNow()">Pause schedule</button>
     </div>
   </div>
@@ -40,6 +40,10 @@
   <div class="dp-row" style="justify-content:space-between;margin:8px 0">
     <div class="sc-pal" id="scPal"></div>
     <span class="dp-sub" style="margin:0">Pick a value, then click or drag across cells. Outlined cell = this hour (marketplace time).</span>
+  </div>
+  <div id="scPerfWrap" style="display:none;margin-bottom:6px">
+    <p class="dp-sub" style="margin:0 0 3px">This campaign's performance by hour for the selected dates (same columns; colour follows "Colour by" above). Hatched = under 30 clicks.</p>
+    <div class="dp-hm" id="scPerf"></div>
   </div>
   <div class="sc-grid" id="scGrid"></div>
   <div id="scTopup" style="margin-top:12px"></div>
@@ -99,7 +103,8 @@ function scRender(j){
   const kv=[['Window',`${w.start||'–'} → ${w.end||'–'} (${w.days_with_data||0} days)`],['Campaign ROAS',bev.campaign_roas??'–'],
     ['Break-even ACoS',p.break_even_acos!=null?p.break_even_acos+'%':'–'],['Target ACoS',p.target_acos!=null?Number(p.target_acos).toFixed(1)+'%':'–'],
     ['Actual ACoS',p.actual_acos!=null?p.actual_acos+'%':'–'],['Contribution profit',p.contribution_profit??'–'],
-    ['Hours with evidence',bev.hours_with_evidence!=null?bev.hours_with_evidence+' / 24':'–'],['Cells changed',bev.cells_moved??'–']];
+    ['Hours with own evidence',bev.hours_with_evidence!=null?bev.hours_with_evidence+' / 24':'–'],['Cells changed',bev.cells_moved??'–'],
+    ['Hour pattern from', bev.pattern ? `This campaign + ${bev.pattern.scope} (${Number(bev.pattern.clicks).toLocaleString()} clicks)` : 'This campaign only']];
   if(x) kv.push(['Weekly spend (est.)',`${x.weekly_spend_before} → ${x.weekly_spend_after}`],['Weekly ad sales (est.)',`${x.weekly_sales_before} → ${x.weekly_sales_after}`]);
   document.getElementById('scEvidence').innerHTML = kv.map(([a,b])=>`<div>${a}<b>${b}</b></div>`).join('') + ((e.warnings||[]).map(w=>`<div class="sc-find warn" style="grid-column:1/-1">${w}</div>`).join('')) + (x?`<div class="dp-sub" style="grid-column:1/-1;background:none">${x.assumption}</div>`:'');
   ['Bids','Pause','Budget','Placement'].forEach(k=>document.getElementById('scUse'+k).checked = s['use_'+k.toLowerCase()+(k==='Bids'?'':'')]);
@@ -110,7 +115,13 @@ function scRender(j){
   const SRC={pulse:'Pulse',manual:'Outside Pulse',first_seen:'First seen'};
   document.getElementById('scExp').innerHTML = '<tr><th>Keyword / target</th><th>Base bid</th><th>Amazon now</th><th>Multiplier now</th><th>Adjusted bid</th><th>Effective bid now (max)</th><th>Effective bid, week max</th><th>Last change</th></tr>' +
     ((ex.rows||[]).map(r=>`<tr><td>${r.label} <span class="dp-sub">${r.entity_type}${r.match_type?' · '+r.match_type:''}</span></td><td>${r.base_bid.toFixed(2)}</td><td>${r.current_amazon_bid.toFixed(2)}</td><td>${r.multiplier_now}×</td><td>${r.adjusted_bid_now.toFixed(2)}</td><td>${r.effective_ceiling_now!=null?r.effective_ceiling_now.toFixed(2):'Amazon-managed'}</td><td>${r.effective_ceiling_week_max!=null?r.effective_ceiling_week_max.toFixed(2):'–'}</td><td>${SRC[r.last_change_source]||'–'}</td></tr>`).join('')||'<tr><td colspan=8>No enabled bids mirrored.</td></tr>');
-  SC.now = s.now_slot || null; scTabs(); scPalette(); scDrawGrid(); scTopup();
+  SC.now = s.now_slot || null; scTabs(); scPalette(); scDrawGrid(); scTopup(); scPerf();
+}
+function scPerf(){
+  if(typeof DATA==='undefined' || !DATA || !DATA.hours) return;
+  const sel=document.getElementById('dpMetric'), m=sel? sel.value : 'roas';
+  dpHeatmap(document.getElementById('scPerf'), DATA.hours, m, DATA.totals[m]);
+  document.getElementById('scPerfWrap').style.display='';
 }
 function scCollect(){ const s=SC.data.schedule;
   document.querySelectorAll('#scTopup input[data-d]').forEach(i=>{ const d=+i.dataset.d; const row=document.querySelectorAll(`#scTopup input[data-d="${d}"]`);
@@ -129,7 +140,7 @@ function scControls(j){
   act.title = !j.can_manage? 'Needs the can_manage_ads permission' : !j.execution_enabled? 'Execution is switched off (kill switch on the Dayparting page)' :
               blocked? 'Resolve the blocking findings first' : SC.dirty? 'Save the draft first' : (j.dry_run? 'Dry-run mode: changes are logged, not sent':'Send this schedule to Amazon every hour');
   pa.style.display = s && s.status==='active' && j.can_manage ? '' : 'none';
-  act.style.display = s && s.status==='active' ? 'none' : '';
+  act.style.display = !s || s.status==='active' ? 'none' : '';
   document.getElementById('scRun').textContent = s && s.last_run_at ? `Last run ${new Date(s.last_run_at).toLocaleString()} · ${s.last_run_status} · ${s.last_run_note}` : (j.dry_run? 'Dry-run mode is on: activation logs the changes it would make without sending them.' : '');
 }
 function scAskActivate(){ const s=SC.data.schedule, c=document.getElementById('scConfirm');
