@@ -113,6 +113,12 @@ class Command(BaseCommand):
                 self.stderr.write(self.style.WARNING(
                     f'  [{mp}] no AMS_S3 config — skipping.'))
                 continue
+            # Hourly PPC for this marketplace now comes from the v2 stream
+            # (ingest_ams_v2). Its rows replace a day's stream rows wholesale,
+            # so v1 must not keep adding deltas into the same hours.
+            if mp in getattr(settings, 'AMS_V2_HOURLY_MARKETPLACES', ()):
+                self.stdout.write(f'  [{mp}] hourly served by AMS v2 — v1 skipped.')
+                continue
 
             self.stdout.write(self.style.MIGRATE_HEADING(
                 f'\n  [{mp.upper()}] s3://{cfg["bucket"]}/{cfg["prefix"]}'))

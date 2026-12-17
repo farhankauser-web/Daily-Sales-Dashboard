@@ -383,7 +383,10 @@ class InventorySnapshot(models.Model):
 
 # ── PPC CAMPAIGN SNAPSHOT ─────────────────────────────────────────────────────
 class PPCCampaignSnapshot(models.Model):
-    CAMPAIGN_TYPES = [('sp','Sponsored Products'),('sb','Sponsored Brands'),('sd','Sponsored Display')]
+    # 'ff' = Full-Funnel. v3 reporting does not cover it; rows come from the
+    # AMS v2 stream (ingest_ams_v2) and are named 'Full-Funnel <id>'.
+    CAMPAIGN_TYPES = [('sp','Sponsored Products'),('sb','Sponsored Brands'),('sd','Sponsored Display'),
+                      ('ff','Full-Funnel')]
     STATE_CHOICES  = [('enabled','Enabled'),('paused','Paused'),('archived','Archived')]
 
     marketplace   = models.CharField(max_length=8)
@@ -739,6 +742,7 @@ class PPCCampaignHourlySnapshot(models.Model):
     SOURCE_CHOICES = [
         ('ams',    'Amazon Marketing Stream (real-time push)'),
         ('manual', 'Manual upload (Seller Central hourly export)'),
+        ('ams_v2', 'Amazon Marketing Stream v2 (ads-performance)'),
     ]
     source           = models.CharField(max_length=8, choices=SOURCE_CHOICES,
                                         default='ams')
@@ -819,6 +823,74 @@ class AdsStreamSubscription(models.Model):
 
     def __str__(self):
         return f'{self.marketplace.upper()} · {self.dataset_id} · {self.status}'
+
+
+class AmsV2Record(models.Model):
+    """
+    Ledger for the Amazon Marketing Stream v2 `ads-performance` dataset.
+
+    One row per stream record, keyed by a hash of ALL its dimension values
+    (hour, campaign, ad group, target, search term, placement, ...). v2 rows are
+    totals, not deltas: a later batch for the same key REPLACES the earlier
+    values, and only when its streamBatch.version is higher (delivery is
+    at-least-once and unordered). A record whose metrics are all null is a
+    delete; it is kept with zero metrics and deleted=True so a stale lower
+    version can never resurrect it.
+
+    Amazon restates up to 70 days back, so rows older than
+    settings.AMS_V2_LEDGER_DAYS are pruned; the rollups below keep the history.
+    """
+    record_key  = models.CharField(max_length=32, unique=True)
+    version     = models.BigIntegerField()
+    marketplace = models.CharField(max_length=8)
+    ad_date     = models.DateField(help_text="Date in the ads account's time zone (matches v3 reports)")
+    ad_hour     = models.PositiveSmallIntegerField()
+    local_date  = models.DateField(help_text='Date in marketplace local time zone')
+    local_hour  = models.PositiveSmallIntegerField()
+    ad_product  = models.CharField(max_length=4, help_text="sp | sb | sd | ff | stv | oth")
+    campaign_id = models.CharField(max_length=32)
+    ad_group_id = models.CharField(max_length=32, blank=True)
+    impressions = models.BigIntegerField(default=0)
+    clicks      = models.BigIntegerField(default=0)
+    cost        = models.DecimalField(max_digits=14, decimal_places=4, default=0)
+    sales       = models.DecimalField(max_digits=14, decimal_places=4, default=0)
+    purchases   = models.IntegerField(default=0)
+    units       = models.IntegerField(default=0)
+    deleted     = models.BooleanField(default=False)
+    updated_at  = models.DateTimeField()
+
+    class Meta:
+        db_table = 'ix_ams_v2_record'
+        indexes = [
+            models.Index(fields=['marketplace', 'ad_date'], name='ix_amsv2_mp_addate'),
+            models.Index(fields=['marketplace', 'local_date'], name='ix_amsv2_mp_locdate'),
+        ]
+
+
+class AmsV2CampaignDaily(models.Model):
+    """
+    Daily per-campaign rollup of AmsV2Record, by the ads account's date (the
+    same day boundary as v3 reports, so it reconciles 1:1 with
+    PPCCampaignSnapshot). Rebuilt for every (marketplace, date) a batch touches.
+    """
+    marketplace = models.CharField(max_length=8)
+    date        = models.DateField()
+    campaign_id = models.CharField(max_length=32)
+    ad_product  = models.CharField(max_length=4)
+    impressions = models.BigIntegerField(default=0)
+    clicks      = models.BigIntegerField(default=0)
+    cost        = models.DecimalField(max_digits=14, decimal_places=4, default=0)
+    sales       = models.DecimalField(max_digits=14, decimal_places=4, default=0)
+    purchases   = models.IntegerField(default=0)
+    units       = models.IntegerField(default=0)
+    hours       = models.PositiveSmallIntegerField(default=0,
+                    help_text='Distinct hours with a row (coverage signal)')
+    updated_at  = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'ix_ams_v2_campaign_daily'
+        unique_together = [['marketplace', 'date', 'campaign_id', 'ad_product']]
+        indexes = [models.Index(fields=['marketplace', 'date'], name='ix_amsv2d_mp_date')]
 
 
 class AmsProcessedObject(models.Model):

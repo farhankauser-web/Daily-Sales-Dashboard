@@ -592,6 +592,19 @@ class Command(BaseCommand):
             agg['orders']      += int(r.get('purchases7d') or r.get('purchases14d')
                                       or r.get('purchasesClicks') or r.get('purchases') or 0)
 
+        # Full-Funnel campaigns are not in v3 reports; their cost arrives via
+        # the AMS v2 stream as PPCCampaignSnapshot rows with type 'ff'. Add
+        # them so this overwrite doesn't drop them (see ams_v2.apply_full_funnel).
+        from django.conf import settings as _s
+        if getattr(_s, 'AMS_V2_FULL_FUNNEL', False) and by_date:
+            from apps.dashboard.ams_v2 import full_funnel_totals
+            for d, ff in full_funnel_totals(marketplace, by_date.keys()).items():
+                agg = by_date[d]
+                agg['spend']       += Decimal(str(ff['spend']))
+                agg['sales']       += Decimal(str(ff['sales']))
+                agg['impressions'] += int(ff['impressions'])
+                agg['clicks']      += int(ff['clicks'])
+
         updated = 0
         for d, agg in by_date.items():
             spend = agg['spend']

@@ -206,6 +206,30 @@ AMS_S3 = {
 AWS_ACCESS_KEY_ID     = os.environ.get('AWS_ACCESS_KEY_ID',     '')
 AWS_SECRET_ACCESS_KEY = os.environ.get('AWS_SECRET_ACCESS_KEY', '')
 
+# ── Amazon Marketing Stream v2 (ads-performance) ───────────────────────────
+# One subscription on the global ads account (USA, CA, UK, AE, SA) delivers
+# hourly Parquet files to S3 and a notification per batch to SQS (both
+# us-east-1, as Amazon requires for NA). ingest_ams_v2 consumes the queue.
+# The AWS user above needs s3:GetObject/ListBucket on the bucket and
+# sqs:ReceiveMessage/DeleteMessage/GetQueueAttributes/ChangeMessageVisibility
+# on the queue.
+AMS_V2 = {
+    'region':    os.environ.get('AMS_V2_REGION', 'us-east-1'),
+    'bucket':    os.environ.get('AMS_V2_BUCKET', ''),
+    'queue_url': os.environ.get('AMS_V2_QUEUE_URL', ''),
+}
+# Restatement window is 70 days; keep the per-record ledger a little longer.
+AMS_V2_LEDGER_DAYS = int(os.environ.get('AMS_V2_LEDGER_DAYS', '75'))
+# Write Full-Funnel spend (not in v3 reports) into PPCCampaignSnapshot and
+# DailyMetric. Off until the reconciliation has been checked.
+AMS_V2_FULL_FUNNEL = os.environ.get('AMS_V2_FULL_FUNNEL', '0') == '1'
+# Marketplaces whose hourly PPC (PPCCampaignHourlySnapshot) comes from v2.
+# A marketplace listed here is skipped by the v1 ingest_ams_s3 consumer, so
+# the two never write the same hours.
+AMS_V2_HOURLY_MARKETPLACES = {
+    m.strip() for m in os.environ.get('AMS_V2_HOURLY_MARKETPLACES', '').split(',') if m.strip()
+}
+
 # ── Walmart Marketplace → Amazon MCF automation ────────────────────────────
 WALMART_API_BASE      = os.environ.get('WALMART_API_BASE',
                                        'https://marketplace.walmartapis.com')
