@@ -5,8 +5,11 @@ from collections import defaultdict
 
 from django.contrib.auth.decorators import login_required
 from django.db.models import Avg, Count, Min, Max
+import json
+
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
+from django.views.decorators.http import require_POST
 
 from apps.core.decorators import permission_required
 from apps.dashboard.views import _allowed_marketplaces
@@ -123,3 +126,48 @@ def api_campaign(request, mp, campaign_id):
         'changes': changes,
         'budget_out': {k: v for k, v in bo.items() if k != 'out_hours'},
     })
+
+
+# ── Phase 2: schedules (read-only towards Amazon) ───────────────────────────
+from . import schedules as sch                                   # noqa: E402
+from .recommend import recommend, save_recommendation            # noqa: E402
+
+
+def _mp_ok(request, mp):
+    allowed, _, _, _ = _args(request)
+    if mp not in allowed:
+        raise Http404
+
+
+@login_required
+@permission_required('can_view_ppc')
+def api_schedule(request, mp, campaign_id):
+    _mp_ok(request, mp)
+    s = sch.current(mp, campaign_id)
+    return JsonResponse({'schedule': sch.as_json(s), 'exposure': sch.exposure_table(s) if s else None,
+                         'execution_enabled': False})
+
+
+@login_required
+@permission_required('can_view_ppc')
+@require_POST
+def api_schedule_recommend(request, mp, campaign_id):
+    _mp_ok(request, mp)
+    days = int(request.GET.get('days', 56))
+    s = save_recommendation(mp, campaign_id, recommend(mp, campaign_id, days=days if days in (28, 56, 84) else 56))
+    if s is None:
+        return JsonResponse({'error': 'Not enough data for a recommendation.'}, status=422)
+    return JsonResponse({'schedule': sch.as_json(s), 'exposure': sch.exposure_table(s)})
+
+
+@login_required
+@permission_required('can_view_ppc')
+@require_POST
+def api_schedule_save(request, mp, campaign_id):
+    _mp_ok(request, mp)
+    try:
+        data = json.loads(request.body or b'{}')
+        s = sch.save_draft(mp, campaign_id, data, request.user.email)
+    except (sch.ScheduleError, ValueError, KeyError, TypeError) as e:
+        return JsonResponse({'error': str(e)}, status=400)
+    return JsonResponse({'schedule': sch.as_json(s), 'exposure': sch.exposure_table(s)})
