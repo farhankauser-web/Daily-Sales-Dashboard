@@ -371,15 +371,49 @@ def _campaign_names(mp: str, ids: Iterable[str]) -> dict[str, str]:
     return names
 
 
-def hourly_floor() -> date:
-    v = getattr(settings, 'AMS_V2_HOURLY_FROM', None)
+def hourly_floor(mp: str | None = None) -> date:
+    """
+    First local date v2 may write hourly rows for. Global AMS_V2_HOURLY_FROM
+    (9 Dec 2026: USA history before it comes from v1); a marketplace can start
+    earlier through AMS_V2_HOURLY_FROM_BY_MP — UK/AE/SA never had v1, so for
+    them the 94-98%-complete v2 backfill is the only hourly history there is.
+    """
+    v = (getattr(settings, 'AMS_V2_HOURLY_FROM_BY_MP', {}) or {}).get(mp) if mp else None
+    v = v or getattr(settings, 'AMS_V2_HOURLY_FROM', None)
     return date.fromisoformat(v) if v else date.min
+
+
+def _local_today(mp: str) -> date:
+    from zoneinfo import ZoneInfo
+    from datetime import datetime as _dt
+    tz = settings.AMAZON_MARKETPLACES.get(mp, {}).get('timezone', settings.TIME_ZONE)
+    return _dt.now(ZoneInfo(tz)).date()
+
+
+def mark_hourly_complete(mp: str, d: date, rows: int) -> bool:
+    """
+    Record sp_hourly as complete for a finished local day that v2 has written.
+    Hourly Patterns only renders days with a successful sp_hourly log; that log
+    was only ever written by sync_today_ppc for *today*, so a day whose last
+    report was still running at midnight stayed 'pending' and was hidden even
+    though its v2 hourly data was complete. Today is never marked (still filling).
+    """
+    if d >= _local_today(mp):
+        return False
+    from apps.dashboard.completeness import log_sync
+    log_sync(mp, d, 'sp_hourly', 'ok' if rows else 'empty_from_amazon', rows_received=rows,
+             report_id='ams_v2')
+    return True
 
 
 def purge_hourly_before_floor() -> int:
     """Remove v2 hourly rows dated before AMS_V2_HOURLY_FROM (only source='ams_v2')."""
     from apps.dashboard.models import PPCCampaignHourlySnapshot as H
-    n, _ = H.objects.filter(source='ams_v2', date__lt=hourly_floor()).delete()
+    by_mp = getattr(settings, 'AMS_V2_HOURLY_FROM_BY_MP', {}) or {}
+    n, _ = H.objects.filter(source='ams_v2', date__lt=hourly_floor()).exclude(marketplace__in=list(by_mp)).delete()
+    for mp in by_mp:
+        k, _ = H.objects.filter(source='ams_v2', marketplace=mp, date__lt=hourly_floor(mp)).delete()
+        n += k
     return n
 
 
@@ -394,12 +428,12 @@ def rebuild_hourly(pairs: Iterable[tuple[str, date]], today: date | None = None)
     from apps.dashboard.models import AmsV2Record, PPCCampaignHourlySnapshot as H
 
     enabled = settings.AMS_V2_HOURLY_MARKETPLACES
-    cutoff = max(ledger_cutoff(today) + timedelta(days=1), hourly_floor())
-    out = {'written': 0, 'skipped_manual': [], 'skipped_old': 0}
+    ledger_floor = ledger_cutoff(today) + timedelta(days=1)
+    out = {'written': 0, 'skipped_manual': [], 'skipped_old': 0, 'marked_complete': 0}
     for mp, d in sorted(set(pairs)):
         if mp not in enabled:
             continue
-        if d < cutoff:
+        if d < max(ledger_floor, hourly_floor(mp)):
             out['skipped_old'] += 1
             continue
         if H.objects.filter(marketplace=mp, date=d, source='manual').exists():
@@ -425,6 +459,7 @@ def rebuild_hourly(pairs: Iterable[tuple[str, date]], today: date | None = None)
             H.objects.filter(marketplace=mp, date=d, source__in=['ams', 'ams_v2']).delete()
             H.objects.bulk_create(objs, batch_size=1000)
         out['written'] += len(objs)
+        out['marked_complete'] += mark_hourly_complete(mp, d, len(objs))
     return out
 
 

@@ -210,6 +210,10 @@ class Command(BaseCommand):
             all_prod_rows.extend(prod_rows)
 
         all_camp_rows = all_sp_rows + all_sb_rows + all_sd_rows
+        # SB/SD that were skipped or failed in ANY chunk: keep their stored snapshots
+        # for the DailyMetric totals rather than counting them as zero.
+        missing_types = sorted({k[0][:2] for k, v in chunk_status.items()
+                                if k[0] in ('sb_daily', 'sd_daily') and v != 'ok'})
         if not all_sp_rows:
             self.stderr.write(self.style.ERROR('No SP campaign data retrieved.')); return
 
@@ -222,7 +226,7 @@ class Command(BaseCommand):
         if all_sd_rows:
             self._save_campaign_data(all_sd_rows, mp, start_d, end_d, campaign_type='sd')
         self._save_product_data(all_prod_rows, mp, start_d, end_d)
-        self._update_daily_metrics(all_camp_rows, mp)
+        self._update_daily_metrics(all_camp_rows, mp, missing_types)
 
         # ── AdsDataSyncLog: per-day completeness for SB and SD ──────────────
         self._log_per_day_completeness(
@@ -332,7 +336,7 @@ class Command(BaseCommand):
         if pre_delay:
             time.sleep(pre_delay)
         ADS = self.ads_endpoint
-        for attempt in range(3):
+        for attempt in range(5):
             resp = requests.post(
                 f'{ADS}/reporting/reports',
                 headers=headers,
@@ -357,7 +361,9 @@ class Command(BaseCommand):
                 self.stdout.write(f'    (duplicate — reusing {rid})')
                 return rid
             if resp.status_code == 429:
-                retry_after = int(resp.headers.get('Retry-After', 10))
+                # UK/AE/SA share one Ads account's report quota with the detail-report
+                # and dayparting jobs, so back off longer each time (30s, 60s, 90s, 120s).
+                retry_after = max(int(resp.headers.get('Retry-After', 10) or 10), 30 * (attempt + 1))
                 self.stdout.write(f'    (429 rate-limit — waiting {retry_after}s before retry…)')
                 time.sleep(retry_after)
                 continue
@@ -564,12 +570,9 @@ class Command(BaseCommand):
             f'({len(rows) - skipped} raw rows aggregated, {skipped} skipped)'
         ))
 
-    def _update_daily_metrics(self, camp_rows, marketplace):
-        """Aggregate campaign rows by date and patch ix_daily_metrics."""
-        from apps.dashboard.models import DailyMetric
-        from decimal import Decimal
-
-        # Aggregate: date → {spend, impressions, clicks, sales, orders}
+    def _update_daily_metrics(self, camp_rows, marketplace, missing_types=()):
+        """Aggregate campaign rows by date and patch ix_daily_metrics (see apps.amazon_api.daily_ppc)."""
+        from apps.amazon_api import daily_ppc
         by_date = {}
         for r in camp_rows:
             d_str = r.get('date') or r.get('reportDate') or r.get('startDate') or ''
@@ -579,10 +582,7 @@ class Command(BaseCommand):
                 d = date.fromisoformat(d_str[:10])
             except ValueError:
                 continue
-            if d not in by_date:
-                by_date[d] = {'spend': Decimal('0'), 'impressions': 0,
-                               'clicks': 0, 'sales': Decimal('0'), 'orders': 0}
-            agg = by_date[d]
+            agg = by_date.setdefault(d, daily_ppc.blank())
             agg['spend']       += Decimal(str(r.get('cost') or 0))
             agg['impressions'] += int(r.get('impressions') or 0)
             agg['clicks']      += int(r.get('clicks') or 0)
@@ -591,51 +591,11 @@ class Command(BaseCommand):
                                              or r.get('sales') or 0))
             agg['orders']      += int(r.get('purchases7d') or r.get('purchases14d')
                                       or r.get('purchasesClicks') or r.get('purchases') or 0)
-
-        # Full-Funnel campaigns are not in v3 reports; their cost arrives via
-        # the AMS v2 stream as PPCCampaignSnapshot rows with type 'ff'. Add
-        # them so this overwrite doesn't drop them (see ams_v2.apply_full_funnel).
-        from django.conf import settings as _s
-        if getattr(_s, 'AMS_V2_FULL_FUNNEL', False) and by_date:
-            from apps.dashboard.ams_v2 import full_funnel_totals
-            for d, ff in full_funnel_totals(marketplace, by_date.keys()).items():
-                agg = by_date[d]
-                agg['spend']       += Decimal(str(ff['spend']))
-                agg['sales']       += Decimal(str(ff['sales']))
-                agg['impressions'] += int(ff['impressions'])
-                agg['clicks']      += int(ff['clicks'])
-
-        updated = 0
-        for d, agg in by_date.items():
-            spend = agg['spend']
-            sales = agg['sales']
-            acos  = spend / sales if sales else Decimal('0')
-            roas  = sales / spend if spend else Decimal('0')
-
-            # Compute GM = CM − PPC for this day (need the DailyMetric row)
-            dm_obj  = DailyMetric.objects.filter(marketplace=marketplace, date=d).first()
-            cm_day  = float(dm_obj.contribution_margin) if dm_obj else 0.0
-            rev_day = float(dm_obj.revenue)              if dm_obj else 0.0
-            rev_dec = Decimal(str(rev_day))
-            tacos      = (spend / rev_dec)      if (spend and rev_dec) else Decimal('0')
-            gm_day     = cm_day - float(spend)
-            gm_pct_day = Decimal(str(gm_day / rev_day if rev_day else 0))
-
-            rows_updated = DailyMetric.objects.filter(
-                marketplace=marketplace, date=d
-            ).update(
-                ppc_spend       = spend,
-                ppc_sales       = sales,
-                ppc_impressions = agg['impressions'],
-                ppc_clicks      = agg['clicks'],
-                tacos           = tacos,
-                acos            = acos,
-                roas            = roas,
-                gross_margin    = Decimal(str(gm_day)),
-                gm_pct          = gm_pct_day,
-            )
-            updated += rows_updated
-
+        if missing_types:
+            n = daily_ppc.fill_from_snapshots(marketplace, by_date, missing_types)
+            self.stdout.write(self.style.WARNING(
+                f'  ! {"/".join(t.upper() for t in missing_types)} report unavailable this run — '
+                f'kept stored campaign figures for {n} day(s) instead of zero'))
+        changed = daily_ppc.patch_daily_metrics(marketplace, by_date)
         self.stdout.write(self.style.SUCCESS(
-            f'  ✓ DailyMetric rows patched: {updated} / {len(by_date)} dates'
-        ))
+            f'  ✓ DailyMetric rows patched: {len(by_date)} dates ({len(changed)} changed)'))
