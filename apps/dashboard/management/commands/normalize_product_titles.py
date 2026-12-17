@@ -1,5 +1,5 @@
 """
-normalize_product_titles — bring AE/KSA product titles onto the US/UK convention.
+normalize_product_titles — bring product titles onto one naming convention.
 
 WHY THIS MATTERS
     Pulse derives a product's group from `Product.title` split on " - ":
@@ -52,11 +52,34 @@ RENAMES = {
 # Groups whose PRODUCT NAME is questionable, not just its formatting. Reported
 # for a human to decide; never rewritten by this command.
 REVIEW = {
-    ('Dish Towel',    'King'):   'Fitted-sheet SKUs (FTD-*) titled as a dish towel.',
-    ('Turkish Towel', 'King'):   'Fitted-sheet SKUs (FTD-*) titled as a Turkish towel.',
     ('Turkish Towel', 'pack 6'): 'Same SKU is titled "Dish Towel" in the other marketplace.',
     ('Dish Towel',    'pack 6'): 'Same SKU is titled "Turkish Towel" in the other marketplace.',
 }
+
+# The SKU says what the product is; where the title disagrees, the SKU wins.
+# Applied before RENAMES. Matched on the SKU with any AMZN.GR. prefix removed.
+#   FTD-…        fitted sheets titled "Fitted Bedsheet" (AE/KSA) or
+#                "Turkish Towel"/"Dish Towel" (KSA)   → "Fitted Sheet" (UK name)
+#   PLC-…        pillow cases titled "Pillow case" / "Fitted Bedsheet" → "Pillow Case"
+#   DT-4-<C>-TW  the same 4-pack titled "Dish Cloth" (AE/KSA) and "Dish Towel"
+#                (USA, where DT-4-GRN-TW also says "Grey")  → "Dish Towel - 4-Pack - <colour>"
+COLOURS = {'BLK': 'Black', 'BLU': 'Blue', 'GRN': 'Green', 'GRY': 'Grey',
+           'RED': 'Red', 'YEL': 'Yellow', 'WHT': 'White', 'DKG': 'Dark Grey'}
+
+
+def sku_rule_title(sku: str, parts: list[str]) -> str | None:
+    import re
+    s = (sku or '').upper()
+    if s.startswith('AMZN.GR.'):
+        s = s[len('AMZN.GR.'):]
+    if s.startswith('FTD-') and parts[0] != 'Fitted Sheet':
+        return ' - '.join(['Fitted Sheet'] + parts[1:])
+    if s.startswith('PLC-') and parts[0] != 'Pillow Case':
+        return ' - '.join(['Pillow Case'] + parts[1:])
+    m = re.match(r'DT-4-([A-Z]{3})-TW', s)
+    if m and m.group(1) in COLOURS:
+        return f'Dish Towel - 4-Pack - {COLOURS[m.group(1)]}'
+    return None
 
 
 class Command(BaseCommand):
@@ -80,6 +103,13 @@ class Command(BaseCommand):
             parts = [x.strip() for x in (p.title or '').split(' - ') if x.strip()]
             if len(parts) < 2:
                 unchanged += 1
+                continue
+            by_sku = sku_rule_title(p.sku, parts)
+            if by_sku:
+                if by_sku != p.title:
+                    planned.append((p, by_sku))
+                else:
+                    unchanged += 1
                 continue
             key = (parts[0], parts[1])
             if key in REVIEW:

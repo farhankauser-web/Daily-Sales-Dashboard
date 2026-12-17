@@ -226,6 +226,10 @@ AMS_V2_FULL_FUNNEL = os.environ.get('AMS_V2_FULL_FUNNEL', '0') == '1'
 # Marketplaces whose hourly PPC (PPCCampaignHourlySnapshot) comes from v2.
 # A marketplace listed here is skipped by the v1 ingest_ams_s3 consumer, so
 # the two never write the same hours.
+# First day v2 hourly rows are written. The stream's backfill before this was
+# incomplete (2-8% short), and a partial real hour is worse than none for the
+# hourly pages. Rows before it are removed by `ingest_ams_v2 --prune`.
+AMS_V2_HOURLY_FROM = os.environ.get('AMS_V2_HOURLY_FROM', '2026-12-09')
 AMS_V2_HOURLY_MARKETPLACES = {
     m.strip() for m in os.environ.get('AMS_V2_HOURLY_MARKETPLACES', '').split(',') if m.strip()
 }

@@ -112,9 +112,10 @@ def _load_cogs_index(marketplace: str, start_month: date_cls, end_month: date_cl
     for _ in range(COGS_FALLBACK_MONTHS):
         fb_start = (fb_start - timedelta(days=1)).replace(day=1)
 
-    cogs_by_month_sku  = defaultdict(dict)
+    from .cogs_source import SkuCostMap, cogs_entries
+    # SkuCostMap: AMZN.GR.<sku>-... (Grade and Resell) resolves to the parent SKU.
+    cogs_by_month_sku  = defaultdict(SkuCostMap)
     cogs_by_month_asin = defaultdict(dict)
-    from .cogs_source import cogs_entries
     # Canada prices with USA COGS, FR/IT/ES/NL with DE COGS (cogs_source).
     for c in cogs_entries(marketplace, month__gte=fb_start, month__lte=end_month):
         mk = c.month.isoformat()
