@@ -20,9 +20,12 @@
     <div class="dp-row">
       <button class="btn btn-secondary btn-sm" onclick="scRecommend()">Re-run recommendation</button>
       <button class="btn btn-secondary btn-sm" onclick="scSave()">Save draft</button>
-      <button class="btn btn-primary btn-sm" id="scActivate" disabled title="Execution switches on in Phase 3">Activate</button>
+      <button class="btn btn-primary btn-sm" id="scActivate" disabled onclick="scAskActivate()">Activate</button>
+      <button class="btn btn-secondary btn-sm" id="scPause" style="display:none" onclick="scPauseNow()">Pause schedule</button>
     </div>
   </div>
+  <div id="scConfirm" style="display:none" class="sc-find warn"></div>
+  <p class="dp-sub" id="scRun"></p>
   <div id="scFindings"></div>
   <div class="sc-kv" id="scEvidence" style="margin:10px 0"></div>
   <div class="dp-row" style="margin:6px 0 10px">
@@ -40,6 +43,10 @@
   </div>
   <div class="sc-grid" id="scGrid"></div>
   <div id="scTopup" style="margin-top:12px"></div>
+  <h3 style="margin-top:16px">Execution log</h3>
+  <p class="dp-sub">Every change Pulse sent to Amazon for this campaign: Amazon's value before, the target, and what Amazon confirmed.</p>
+  <div style="overflow-x:auto;max-height:320px"><table class="dp-tbl" id="scLog"></table></div>
+  <div id="scTopups"></div>
   <h3 style="margin-top:16px">Bid exposure</h3>
   <p class="dp-sub" id="scExpSub"></p>
   <div style="overflow-x:auto"><table class="dp-tbl" id="scExp"></table></div>
@@ -72,7 +79,7 @@ function scDrawGrid(){
     for(let x=0;x<24;x++){ const v=g[d][x]; const txt = SC.tab==='pause'?(v?'⏸':''):(SC.tab==='bid'?Number(v).toFixed(2):v);
       h+=`<div class="c ${now.d===d&&now.h===x?'now':''}" data-d="${d}" data-h="${x}" style="background:${scCellColor(v)}">${txt}</div>`; } }
   const el=document.getElementById('scGrid'); el.innerHTML=h;
-  el.querySelectorAll('.c').forEach(c=>{ const set=()=>{ g[c.dataset.d][c.dataset.h]=SC.paint; scDrawGrid(); };
+  el.querySelectorAll('.c').forEach(c=>{ const set=()=>{ g[c.dataset.d][c.dataset.h]=SC.paint; SC.dirty=true; scControls(SC.data); scDrawGrid(); };
     c.onmousedown=e=>{SC.down=true;set();e.preventDefault();}; c.onmouseenter=()=>{ if(SC.down) set(); }; });
 }
 document.addEventListener('mouseup',()=>SC.down=false);
@@ -114,9 +121,34 @@ function scCollect(){ const s=SC.data.schedule;
     min_multiplier:document.getElementById('scMin').value, max_multiplier:document.getElementById('scMax').value,
     target_acos:document.getElementById('scTarget').value, topup_daily_cap:(document.getElementById('scDayCap')||{}).value,
     topup_monthly_cap:(document.getElementById('scMonCap')||{}).value}; }
-async function scLoad(){ scRender(await dpGet(SC_URL)); }
-async function scRecommend(){ try{ scRender(await scPost(SC_URL+'recommend/')); }catch(e){ alertBox('Recommendation: '+e.message); } }
-async function scSave(){ if(!SC.data||!SC.data.schedule) return; try{ scRender(await scPost(SC_URL+'save/', scCollect())); }catch(e){ alertBox('Not saved: '+e.message); } }
+function scControls(j){
+  const s=j.schedule, act=document.getElementById('scActivate'), pa=document.getElementById('scPause');
+  const blocked=(s&&s.conflicts||[]).some(f=>f.level==='block');
+  const canAct = s && j.can_manage && j.execution_enabled && !blocked && ['draft','recommended','paused'].includes(s.status) && !SC.dirty;
+  act.disabled=!canAct;
+  act.title = !j.can_manage? 'Needs the can_manage_ads permission' : !j.execution_enabled? 'Execution is switched off (kill switch on the Dayparting page)' :
+              blocked? 'Resolve the blocking findings first' : SC.dirty? 'Save the draft first' : (j.dry_run? 'Dry-run mode: changes are logged, not sent':'Send this schedule to Amazon every hour');
+  pa.style.display = s && s.status==='active' && j.can_manage ? '' : 'none';
+  act.style.display = s && s.status==='active' ? 'none' : '';
+  document.getElementById('scRun').textContent = s && s.last_run_at ? `Last run ${new Date(s.last_run_at).toLocaleString()} · ${s.last_run_status} · ${s.last_run_note}` : (j.dry_run? 'Dry-run mode is on: activation logs the changes it would make without sending them.' : '');
+}
+function scAskActivate(){ const s=SC.data.schedule, c=document.getElementById('scConfirm');
+  const lev=[s.use_bids&&'bid multipliers',s.use_pause&&'pause windows',s.use_budget&&'budget top-up',s.use_placement&&'placement adjustments'].filter(Boolean).join(', ')||'no levers';
+  c.style.display=''; c.innerHTML = `Activate version ${s.version} with ${lev}? Pulse records today's Amazon settings as the base, applies this hour's settings now, then every hour.${SC.data.dry_run?' <b>Dry-run mode is on</b>: nothing is sent to Amazon.':''} <button class="btn btn-primary btn-sm" onclick="scActivate()">Yes, activate</button> <button class="btn btn-secondary btn-sm" onclick="document.getElementById('scConfirm').style.display='none'">Cancel</button>`; }
+async function scActivate(){ document.getElementById('scConfirm').style.display='none';
+  try{ const j=await scPost(SC_URL+'activate/',{schedule_id:SC.data.schedule.id}); await scLoad(); scInfo(`Activated. Base captured for ${j.result.bases} settings; first run: ${JSON.stringify(j.result.first_run)}`); }catch(e){ alertBox('Not activated: '+e.message); } }
+async function scPauseNow(){ try{ const j=await scPost(SC_URL+'pause/'); await scLoad(); scInfo('Schedule paused; settings returned to base: '+JSON.stringify(j.result)); }catch(e){ alertBox('Not paused: '+e.message); } }
+function scInfo(m){ document.getElementById('scFindings').insertAdjacentHTML('afterbegin',`<div class="sc-find warn">${m}</div>`); }
+async function scLog(){ const j=await dpGet('/dayparting/api/changes/{{ marketplace }}/{{ campaign_id }}/');
+  const cls={applied:'good',failed:'bad',verify_failed:'bad',dry_run:'',sent:'warn'};
+  document.getElementById('scLog').innerHTML='<tr><th>When</th><th>Lever</th><th>What</th><th>Before</th><th>Target</th><th>Amazon confirmed</th><th>Status</th></tr>'+
+    (j.changes.map(c=>`<tr><td>${new Date(c.created_at).toLocaleString()}</td><td>${c.lever}</td><td>${c.entity_type} ${c.entity_type==='campaign'?'':c.entity_id} · ${c.field}</td><td>${c.before_value}</td><td>${c.target_value}</td><td>${c.confirmed_value||'–'}</td><td><span class="dp-pill ${cls[c.status]||''}" title="${c.reason||''}">${c.status.replace('_',' ')}</span></td></tr>`).join('')||'<tr><td colspan=7>Nothing sent yet.</td></tr>');
+  document.getElementById('scTopups').innerHTML = j.topups.length? '<h3 style="margin-top:12px">Budget top-ups</h3><table class="dp-tbl"><tr><th>Ads day</th><th>Base budget</th><th>Top-up allocated</th><th>Applied</th><th>Day spend</th><th>Top-up actually spent</th></tr>'+
+    j.topups.map(t=>`<tr><td>${t.ads_date}</td><td>${t.base_budget}</td><td>${t.allocated}</td><td>${t.applied_at?new Date(t.applied_at).toLocaleTimeString():'–'}</td><td>${t.day_spend??'–'}</td><td>${t.extra_spent??'–'}</td></tr>`).join('')+'</table>' : ''; }
+async function scLoad(){ const j=await dpGet(SC_URL); SC.dirty=false; scRender(j); scControls(j); scLog(); }
+async function scRecommend(){ try{ await scPost(SC_URL+'recommend/'); await scLoad(); }catch(e){ alertBox('Recommendation: '+e.message); } }
+async function scSave(){ if(!SC.data||!SC.data.schedule) return; try{ await scPost(SC_URL+'save/', scCollect()); await scLoad(); }catch(e){ alertBox('Not saved: '+e.message); } }
 function alertBox(m){ const f=document.getElementById('scFindings'); f.insertAdjacentHTML('afterbegin',`<div class="sc-find block">${m}</div>`); }
+document.getElementById('scCard').addEventListener('input', e=>{ if(e.target.matches('input')){ SC.dirty=true; if(SC.data) scControls(SC.data); } });
 scLoad();
 </script>

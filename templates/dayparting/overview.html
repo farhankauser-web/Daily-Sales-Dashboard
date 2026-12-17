@@ -19,6 +19,14 @@
 {% block content %}
 {% include "dayparting/_shared.html" %}
 <div class="dp-wrap">
+  <div class="dp-card" id="ctlCard">
+    <div class="dp-row" style="justify-content:space-between">
+      <div><h3>Execution</h3><p class="dp-sub" id="ctlSub">Loading…</p></div>
+      <div class="dp-row" id="ctlBtns"></div>
+    </div>
+    <div class="dp-row" id="ctlCeil" style="margin:6px 0"></div>
+    <div style="overflow-x:auto"><table class="dp-tbl" id="ctlScheds"></table></div>
+  </div>
   <p class="dp-sub" id="dpWindow">Loading…</p>
   <div class="kpi-grid" id="dpKpis"></div>
 
@@ -115,6 +123,21 @@ function dpTable(){
   });
   document.getElementById('dpCamps').innerHTML = h;
 }
+function csrf(){ return (document.cookie.match(/csrftoken=([^;]+)/)||[])[1]||''; }
+async function ctlPost(body){ const r=await fetch('{% url "dayparting:api_control" %}',{method:'POST',headers:{'X-CSRFToken':csrf(),'Content-Type':'application/json'},body:JSON.stringify(body)}); const j=await r.json(); if(!r.ok) throw new Error(j.error||r.status); ctlRender(j); }
+function ctlRender(j){
+  const c=j.control;
+  document.getElementById('ctlSub').innerHTML = `${c.execution_enabled?'<span class="dp-pill good">Execution on</span>':'<span class="dp-pill bad">Execution off: all schedules held at base</span>'} ${c.dry_run?'<span class="dp-pill warn">Dry run: changes logged, not sent</span>':'<span class="dp-pill good">Live: changes sent to Amazon</span>'} <span class="dp-sub">changed by ${c.updated_by||'–'}</span>`;
+  document.getElementById('ctlBtns').innerHTML = j.can_manage ? `<button class="btn btn-sm ${c.execution_enabled?'btn-secondary':'btn-primary'}" onclick="ctlPost({execution_enabled:${!c.execution_enabled}})">${c.execution_enabled?'Stop all (kill switch)':'Switch execution on'}</button>
+     <button class="btn btn-secondary btn-sm" onclick="ctlPost({dry_run:${!c.dry_run}})">${c.dry_run?'Go live':'Back to dry run'}</button>` : '<span class="dp-sub">Needs the can_manage_ads permission to change.</span>';
+  const ceil=c.daily_spend_ceiling||{};
+  document.getElementById('ctlCeil').innerHTML = '<span class="dp-sub" style="margin:0">Daily spend ceiling for scheduled campaigns (pauses that marketplace\'s schedules if crossed):</span> ' +
+    ['usa','ca','uk','ae','sa'].map(m=>`${m.toUpperCase()} <input class="dp-sel" style="width:80px" id="ceil_${m}" value="${ceil[m]??''}" ${j.can_manage?'':'disabled'}>`).join(' ') +
+    (j.can_manage?' <button class="btn btn-secondary btn-sm" onclick="ctlPost({daily_spend_ceiling:Object.fromEntries([\'usa\',\'ca\',\'uk\',\'ae\',\'sa\'].map(m=>[m,document.getElementById(\'ceil_\'+m).value]))})">Save ceilings</button>':'');
+  document.getElementById('ctlScheds').innerHTML = '<tr><th>Campaign</th><th>Market</th><th>Status</th><th>Last run</th><th>Note</th><th>Approved by</th></tr>' +
+    (j.schedules.map(s=>`<tr><td><a href="/dayparting/campaign/${s.marketplace}/${s.campaign_id}/">${s.name||s.campaign_id}</a></td><td>${s.marketplace.toUpperCase()}</td><td><span class="dp-pill ${s.status==='active'?'good':'warn'}">${s.status}${s.restore_pending?' · restoring':''}${s.pulse_paused_campaign?' · paused by Pulse':''}</span></td><td>${s.last_run_at?new Date(s.last_run_at).toLocaleString()+' · '+s.last_run_status:'–'}</td><td>${s.last_run_note||''}</td><td>${s.approved_by||''}</td></tr>`).join('') || '<tr><td colspan=6>No active schedules. Open a campaign below to review its recommendation.</td></tr>');
+}
+dpGet('{% url "dayparting:api_control" %}').then(ctlRender);
 dpLoad();
 </script>
 {% endblock %}
