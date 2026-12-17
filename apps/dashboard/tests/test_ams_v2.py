@@ -213,3 +213,18 @@ class PipelineTests(TestCase):
                                            clicks=2)
         t = ams_v2.full_funnel_totals('usa', [self.D])
         self.assertEqual((t[self.D]['spend'], t[self.D]['clicks']), (Decimal('7'), 2))
+
+
+@override_settings(AMS_V2_HOURLY_MARKETPLACES={'uk'}, AMS_V2_HOURLY_FROM='2026-12-09',
+                   AMS_V2_LEDGER_DAYS=100000)
+class HourlyFloorTests(TestCase):
+    def test_floor_skips_and_purges(self):
+        AmazonAPIConfig.objects.create(marketplace='uk', label='UK', ads_profile_id=UK)
+        p = write_parquet([row(profile=UK, tz='UTC', date='2026-12-01', hour=5),
+                           row(profile=UK, tz='UTC', date='2026-12-10', hour=5)], version=1)
+        call_command('ingest_ams_v2', '--file', p, stdout=StringIO())
+        self.assertEqual(sorted(H.objects.values_list('date', flat=True)), [date(2026, 12, 10)])
+        H.objects.create(marketplace='uk', date=date(2026, 11, 2), hour=1, campaign_id='X', source='ams_v2')
+        H.objects.create(marketplace='uk', date=date(2026, 11, 2), hour=1, campaign_id='M', source='manual')
+        self.assertEqual(ams_v2.purge_hourly_before_floor(), 1)
+        self.assertTrue(H.objects.filter(campaign_id='M').exists())

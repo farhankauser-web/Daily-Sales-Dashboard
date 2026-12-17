@@ -75,6 +75,53 @@ def fx_factor(from_mp: str, to_mp: str, month: date, _memo: dict | None = None) 
     return ra / rb
 
 
+GR_PREFIX = 'AMZN.GR.'
+
+
+def gr_parent_sku(sku: str, known) -> str | None:
+    """
+    Amazon Grade-and-Resell SKUs look like AMZN.GR.<parent-sku>-<hash>-<cond>.
+    They are the same physical unit as the parent, so they cost the same.
+    Returns the longest dash-prefix of the body that is in `known` (a set or
+    dict of upper-case SKUs), or None.
+    """
+    s = (sku or '').upper()
+    if not s.startswith(GR_PREFIX):
+        return None
+    parts = s[len(GR_PREFIX):].split('-')
+    for i in range(len(parts), 0, -1):
+        cand = '-'.join(parts[:i])
+        if dict.__contains__(known, cand) if isinstance(known, dict) else cand in known:
+            return cand
+    return None
+
+
+class SkuCostMap(dict):
+    """
+    {SKU_UPPER: cost} that also answers for Grade-and-Resell variants
+    (AMZN.GR.<parent>-...) with the parent's cost. Drop-in for a plain dict:
+    get(), [] and `in` all fall back to the parent.
+    """
+
+    def _key(self, k):
+        if dict.__contains__(self, k):
+            return k
+        return gr_parent_sku(k, self) if isinstance(k, str) else None
+
+    def get(self, k, default=None):
+        kk = self._key(k)
+        return dict.__getitem__(self, kk) if kk is not None else default
+
+    def __contains__(self, k):
+        return self._key(k) is not None
+
+    def __missing__(self, k):
+        kk = gr_parent_sku(k, self) if isinstance(k, str) else None
+        if kk is None:
+            raise KeyError(k)
+        return dict.__getitem__(self, kk)
+
+
 class SourcedCOGS:
     """A COGSEntry from the pool's home marketplace, with its money fields in
     the selling marketplace's currency. Read-only; same attribute names as

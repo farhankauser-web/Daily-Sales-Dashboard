@@ -328,6 +328,18 @@ def _campaign_names(mp: str, ids: Iterable[str]) -> dict[str, str]:
     return names
 
 
+def hourly_floor() -> date:
+    v = getattr(settings, 'AMS_V2_HOURLY_FROM', None)
+    return date.fromisoformat(v) if v else date.min
+
+
+def purge_hourly_before_floor() -> int:
+    """Remove v2 hourly rows dated before AMS_V2_HOURLY_FROM (only source='ams_v2')."""
+    from apps.dashboard.models import PPCCampaignHourlySnapshot as H
+    n, _ = H.objects.filter(source='ams_v2', date__lt=hourly_floor()).delete()
+    return n
+
+
 def rebuild_hourly(pairs: Iterable[tuple[str, date]], today: date | None = None) -> dict:
     """
     Write PPCCampaignHourlySnapshot (source='ams_v2') for each
@@ -339,7 +351,7 @@ def rebuild_hourly(pairs: Iterable[tuple[str, date]], today: date | None = None)
     from apps.dashboard.models import AmsV2Record, PPCCampaignHourlySnapshot as H
 
     enabled = settings.AMS_V2_HOURLY_MARKETPLACES
-    cutoff = ledger_cutoff(today) + timedelta(days=1)
+    cutoff = max(ledger_cutoff(today) + timedelta(days=1), hourly_floor())
     out = {'written': 0, 'skipped_manual': [], 'skipped_old': 0}
     for mp, d in sorted(set(pairs)):
         if mp not in enabled:

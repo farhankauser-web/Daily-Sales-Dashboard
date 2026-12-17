@@ -93,6 +93,8 @@ class Command(BaseCommand):
         if o['prune'] and not self.dry:
             n = ams_v2.prune_ledger()
             self.stdout.write(f'  pruned {n} ledger rows older than {ams_v2.ledger_cutoff()}')
+            n = ams_v2.purge_hourly_before_floor()
+            self.stdout.write(f'  removed {n} v2 hourly rows before {ams_v2.hourly_floor()}')
 
         t = self.totals
         msg = (f"✓ ams_v2: msgs={t['messages']} files={t['files']} rows={t['rows']} "

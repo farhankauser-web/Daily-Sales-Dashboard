@@ -1932,9 +1932,9 @@ def fetch_dashboard_data(request):
                 prods_by_sku[p.sku.upper()]  = p
             prods_by_asin[p.asin.upper()] = p
 
-        cogs_by_sku  = {}
+        from apps.dashboard.cogs_source import SkuCostMap, cogs_entries
+        cogs_by_sku  = SkuCostMap()      # AMZN.GR.<sku>-... → parent's cost
         cogs_by_asin = {}
-        from apps.dashboard.cogs_source import cogs_entries
         # Canada prices with USA COGS, FR/IT/ES/NL with DE COGS.
         for c in cogs_entries(marketplace, month=month_start):
             if c.product.sku:

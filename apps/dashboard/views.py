@@ -679,9 +679,9 @@ def product_line_analysis(request):
         if p.asin: prods_by_asin[p.asin.upper()] = p
 
     month_start = e_d.replace(day=1)
-    cogs_by_sku  = {}
+    from .cogs_source import SkuCostMap, cogs_entries
+    cogs_by_sku  = SkuCostMap()      # AMZN.GR.<sku>-... → parent's cost
     cogs_by_asin = {}
-    from .cogs_source import cogs_entries
     for c in cogs_entries(marketplace, month=month_start):
         if c.product.sku:  cogs_by_sku[c.product.sku.upper()]  = c
         if c.product.asin: cogs_by_asin[c.product.asin.upper()] = c

@@ -58,3 +58,27 @@ class CogsSourceTests(TestCase):
         f = COGSEntryForm(data={'product': ca.pk, 'month': '2026-12-01', 'unit_cost': '5'})
         self.assertFalse(f.is_valid())
         self.assertIn('USA', str(f.errors['product']))
+
+
+class GradeAndResellCogsTests(TestCase):
+    """AMZN.GR.<parent>-<hash>-<cond> costs the same as <parent>."""
+
+    def test_map_resolves_parent(self):
+        from apps.dashboard.cogs_source import SkuCostMap, gr_parent_sku
+        m = SkuCostMap({'WSH-CLT-WHT-12': 4.2, 'WSH-CLT': 1.0})
+        gr = 'AMZN.GR.WSH-CLT-WHT-12-5FPIYFKB7IF1JA-LN'
+        self.assertEqual(gr_parent_sku(gr, m), 'WSH-CLT-WHT-12')      # longest match wins
+        self.assertEqual(m.get(gr), 4.2)
+        self.assertEqual(m[gr], 4.2)
+        self.assertIn(gr, m)
+        self.assertNotIn('AMZN.GR.NOPE-X-LN', m)
+        self.assertIsNone(m.get('OTHER'))
+        self.assertEqual(m.get('OTHER', 0.0), 0.0)
+
+    def test_month_map_and_canada(self):
+        DailyFXRate.objects.create(date=date(2026, 11, 3), currency='CAD', rate_to_usd=Decimal('0.70'))
+        us = Product.objects.create(marketplace='usa', sku='BT4-WHT', asin='A1', title='Bath Towel - 4 Pack - White')
+        COGSEntry.objects.create(product=us, month=M, unit_cost=Decimal('7.00'))
+        gr = 'AMZN.GR.BT4-WHT-8H2KQ-VG'
+        self.assertAlmostEqual(month_cogs_unit_map('usa', M)[gr], 7.0)
+        self.assertAlmostEqual(month_cogs_unit_map('ca', M).get(gr), 10.0, places=4)

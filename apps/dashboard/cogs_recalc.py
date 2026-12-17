@@ -50,7 +50,9 @@ def month_cogs_unit_map(marketplace: str, month: date_cls) -> dict[str, float]:
         m = c.month or date_cls(2000, 1, 1)
         if sku not in out or m > out[sku][0]:
             out[sku] = (m, cu)
-    return {k: v[1] for k, v in out.items()}
+    # Grade-and-Resell variants (AMZN.GR.<sku>-...) resolve to their parent.
+    from .cogs_source import SkuCostMap
+    return SkuCostMap({k: v[1] for k, v in out.items()})
 
 
 def _month_bounds(month: date_cls) -> tuple[date_cls, date_cls]:
