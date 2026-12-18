@@ -65,6 +65,12 @@ MAILTO=""
 # Business Reports traffic (sessions, page views, conversion) → DailyMetric, for
 # the Command Center. Amazon publishes ~2 days late and restates, so re-pull 10 days.
 35 6 * * *   cd $APP && $PYTHON $MANAGE sync_sales_traffic --days 10            >> $LOG/sales_traffic.log 2>&1
+
+# Brand Analytics (Search Query Performance, Market Basket, Repeat Purchase) for the
+# BA pages. Was never scheduled, so only a manual 31 May 2026 week existed. Daily,
+# last 13 completed weeks, skips weeks already stored; ~65s per report (Amazon quota),
+# so the backlog fills over about a week. flock: never two sweeps at once.
+20 7 * * *   cd $APP && flock -n /tmp/ingest_ba.lock $PYTHON $MANAGE ingest_brand_analytics --rewind 12 --top-asins 25 --max-reports-per-run 40 >> $LOG/brand_analytics.log 2>&1
 40 5 * * *   cd $APP && $PYTHON $MANAGE recommend_dayparting --min-spend 50    >> $LOG/dayparting.log 2>&1
 # Dayparting Phase 3: apply active schedules each local hour (retries at :22/:42 only after a failed run).
 2,22,42 * * * * cd $APP && $PYTHON $MANAGE run_dayparting                  >> $LOG/dayparting.log 2>&1

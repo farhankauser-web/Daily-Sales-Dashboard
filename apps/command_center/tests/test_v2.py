@@ -134,3 +134,38 @@ class SalesTrafficTests(Base):
         m = DailyMetric.objects.get(marketplace='usa', date=D)
         self.assertEqual((m.sessions, m.page_views, float(m.conversion_rate), float(m.revenue), float(m.ppc_spend)),
                          (1234, 2000, 0.081, 1000.0, 100.0))
+
+
+class RetirementAndSplitTests(Base):
+    def test_ppc_analytics_redirects_to_campaigns(self):
+        r = self.client.get('/dashboard/ppc/?mp=uk')
+        self.assertEqual((r.status_code, r['Location']), (302, '/dashboard/campaigns/?mp=uk'))
+        self.assertNotIn('PPC Analytics', self.client.get('/command-center/').content.decode())
+
+    def test_ad_type_split(self):
+        dm('usa', D, '1000', ppc='100', cm='300')
+        for t, spend, sales in (('sp', 80, 300), ('sb', 15, 40), ('ff', 5, 0)):
+            PPCCampaignSnapshot.objects.create(marketplace='usa', date=D, campaign_id=t, campaign_name=t, campaign_type=t,
+                                               spend=Decimal(spend), sales_7d=Decimal(sales))
+        with mock.patch('apps.command_center.scope.local_today', return_value=date(2026, 12, 17)):
+            j = self.client.get('/command-center/api/widget/', {'key': 'ads_health', 'region': 'usa'}).json()
+        bt = {x['type']: x for x in j['by_type']}
+        self.assertEqual([x['type'] for x in j['by_type']], ['sp', 'sb', 'ff'])
+        self.assertEqual((bt['sp']['share'], bt['sp']['acos'], bt['ff']['acos']), (80.0, 26.67, None))
+
+
+class BrandAnalyticsScheduleTests(TestCase):
+    def test_slot_done_and_publish_lag(self):
+        from types import SimpleNamespace as NS
+        from apps.amazon_api.ba_reports import n_completed_weeks
+        from apps.amazon_api.management.commands.ingest_brand_analytics import slot_done
+        t = date(2026, 12, 18)
+        self.assertFalse(slot_done(None, date(2026, 12, 12), t))
+        self.assertTrue(slot_done(NS(status='ok'), date(2026, 12, 12), t))
+        self.assertFalse(slot_done(NS(status='empty_from_amazon'), date(2026, 12, 12), t))   # recent: retry
+        self.assertTrue(slot_done(NS(status='empty_from_amazon'), date(2026, 11, 28), t))    # old: accept empty
+        self.assertFalse(slot_done(NS(status='pending'), date(2026, 11, 28), t))
+        # Sunday 13 Dec: the 6-12 Dec week has only just ended, so with a 3-day lag the newest
+        # week requested is 29 Nov - 5 Dec.
+        self.assertEqual(n_completed_weeks(date(2026, 12, 13) - timedelta(days=3), 1)[0],
+                         (date(2026, 11, 29), date(2026, 12, 5)))

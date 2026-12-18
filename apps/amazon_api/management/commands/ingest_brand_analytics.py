@@ -46,6 +46,23 @@ from django.db import transaction
 logger = logging.getLogger(__name__)
 
 
+EMPTY_FINAL_DAYS = 14
+
+
+def slot_done(existing, week_end, today=None) -> bool:
+    """
+    True when a (week, report, ASIN) slot needs no further request: stored OK, or
+    empty for a week that ended over EMPTY_FINAL_DAYS ago. An empty answer for a
+    recent week usually means Amazon had not published it yet, so it is retried.
+    """
+    if existing is None:
+        return False
+    if existing.status == 'ok':
+        return True
+    today = today or date.today()
+    return existing.status == 'empty_from_amazon' and week_end < today - timedelta(days=EMPTY_FINAL_DAYS)
+
+
 class _BAQuotaStopSweep(Exception):
     """Internal signal — bucket exhausted, abort the rest of this sweep."""
 
@@ -95,6 +112,10 @@ class Command(BaseCommand):
                             help='YYYY-MM-DD (must be Sunday). Default: last completed Sun-Sat.')
         parser.add_argument('--rewind', type=int, default=0,
                             help='Include the prior N completed weeks too (default 0).')
+        parser.add_argument('--min-lag-days', type=int, default=3,
+                            help='Only request weeks that ended at least this many days ago. Amazon '
+                                 'publishes a Sun-Sat week a few days after it ends; asking earlier '
+                                 'returns an empty report (default 3).')
         parser.add_argument('--kinds', default=None,
                             help='Comma-separated kinds: ba_search_query,ba_item_comparison,ba_market_basket. Default: all.')
         parser.add_argument('--asins', default=None,
@@ -162,7 +183,8 @@ class Command(BaseCommand):
                     prev_sun = ws - timedelta(days=7 * i)
                     weeks.append((prev_sun, prev_sun + timedelta(days=6)))
             else:
-                weeks = n_completed_weeks(today, max(1, opts['rewind'] + 1))
+                weeks = n_completed_weeks(today - timedelta(days=max(0, opts['min_lag_days'])),
+                                          max(1, opts['rewind'] + 1))
 
             # ── 4. Resolve ASIN list ────────────────────────────────────────
             if opts['asins']:
@@ -255,7 +277,7 @@ class Command(BaseCommand):
         existing = AdsDataSyncLog.objects.filter(
             marketplace=mp, date=week_start, source=sync_source, asin=asin,
         ).first()
-        if existing and existing.status in ('ok', 'empty_from_amazon'):
+        if slot_done(existing, week_end):
             return
 
         existing_rid = (existing.report_id
