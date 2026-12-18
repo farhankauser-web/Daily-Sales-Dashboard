@@ -672,11 +672,6 @@ tfoot td:first-child { text-align: left; }
   <a href="{% url 'dashboard:leaderboards' %}" class="nav-item {% block nav_leaderboards %}{% endblock %}">
     <span class="nav-icon">🏆</span> Leaderboards
   </a>
-  {% if user|has_perm:'can_view_ppc' %}
-  <a href="{% url 'dashboard:ppc' %}" class="nav-item {% block nav_ppc %}{% endblock %}">
-    <span class="nav-icon">📣</span> PPC Analytics
-  </a>
-  {% endif %}
 
   <div class="nav-section">Brand Analytics</div>
   <a href="{% url 'dashboard:ba_queries' %}" class="nav-item {% block nav_ba_queries %}{% endblock %}">
@@ -871,8 +866,10 @@ function getCookie(n){
   return v ? v.pop() : '';
 }
 
-// Collapsible sidebar sections (state remembered per section in localStorage;
-// a section containing the current page never starts collapsed)
+// Collapsible sidebar sections: every section starts collapsed on each page
+// load, except the one holding the current page. Clicking a header opens or
+// closes it; nothing is remembered between pages.
+Object.keys(localStorage).filter(k => k.startsWith('navsec:')).forEach(k => localStorage.removeItem(k));
 document.querySelectorAll('.nav-section').forEach(sec => {
   const items = [];
   let el = sec.nextElementSibling;
@@ -881,18 +878,13 @@ document.querySelectorAll('.nav-section').forEach(sec => {
     el = el.nextElementSibling;
   }
   if (!items.length) return;
-  const key = 'navsec:' + sec.textContent.trim();
   const hasActive = items.some(i => i.classList && i.classList.contains('active'));
   const apply = c => {
     items.forEach(i => { i.style.display = c ? 'none' : ''; });
     sec.classList.toggle('collapsed', c);
   };
-  apply(localStorage.getItem(key) === '1' && !hasActive);
-  sec.addEventListener('click', () => {
-    const c = !sec.classList.contains('collapsed');
-    apply(c);
-    localStorage.setItem(key, c ? '1' : '0');
-  });
+  apply(!hasActive);
+  sec.addEventListener('click', () => apply(!sec.classList.contains('collapsed')));
 });
 
 // Alerts badge

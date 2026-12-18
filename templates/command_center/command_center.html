@@ -387,6 +387,7 @@ const RENDER = {
       : '<span class="cc-chip chip-crit">Dayparting: off</span>';
     body.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
       <span class="cc-sub" style="margin:0">Ad spend ${money(d.total.ppc)} · ACoS ${pct(d.total.acos)} · TACoS ${pct(d.total.tacos)}</span>${dp}</div>
+      ${(d.by_type||[]).length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${d.by_type.map(t=>`<span class="cc-pool" style="margin:0;padding:4px 8px;font-size:11px" title="${t.label}: spend ${money(t.spend)}, ad sales ${money(t.sales)}"><b>${t.type.toUpperCase()}</b> ${pct(t.share,0)} of spend · ACoS ${pct(t.acos)}</span>`).join('')}</div>` : ''}
       <table class="cc-mini"><tr><th>Market</th><th>Ad spend</th><th>ACoS</th><th>TACoS</th><th>ROAS</th><th title="Campaigns that hit 100% of budget in the last 24h">Out of budget</th><th>Dayparting</th></tr>${
       (d.rows||[]).map(r=>`<tr><td>${r.flag} ${r.label}</td><td>${money(r.ppc)}</td><td>${pct(r.acos)}</td><td>${pct(r.tacos)}</td><td>${r.roas??'–'}</td>
       <td>${r.budget_out?`<span class="cc-chip chip-warn">${r.budget_out}</span>`:'0'}</td>

@@ -134,91 +134,17 @@ def inventory_update(request):
     return JsonResponse({'ok': True, 'warehouse_stock': snap.warehouse_stock})
 
 
-# ── PPC ANALYTICS ─────────────────────────────────────────────────────────────
+# ── PPC ANALYTICS (retired) ───────────────────────────────────────────────────
+# Retired 18 Dec 2026: its campaign table is the Campaigns page (with profit),
+# its trend and ACoS/TACoS live in the Command Center, and the SP/SB/SD split is
+# in the Command Center's Ads & dayparting widget. Old links land on Campaigns.
 @login_required
-@permission_required('can_view_ppc')
 def ppc_analytics(request):
-    mp     = request.GET.get('mp', 'usa')
-    period = request.GET.get('period', '30d')
-
-    if not request.user.can_access_marketplace(mp):
-        mp = (request.user.allowed_marketplaces or ['usa'])[0]
-
-    today = date.today()
-    days  = {'7d': 7, '30d': 30, '90d': 90}.get(period, 30)
-    start = today - timedelta(days=days)
-
-    campaigns = (
-        PPCCampaignSnapshot.objects
-        .filter(marketplace=mp, date__gte=start, date__lte=today, state='enabled')
-        .values('campaign_id', 'campaign_name', 'campaign_type')
-        .annotate(
-            total_spend    = Sum('spend'),
-            total_sales    = Sum('sales_7d'),
-            total_clicks   = Sum('clicks'),
-            total_impr     = Sum('impressions'),
-            total_orders   = Sum('orders_7d'),
-            avg_acos       = Avg('acos'),
-            avg_roas       = Avg('roas'),
-            avg_ctr        = Avg('ctr'),
-            avg_cvr        = Avg('cvr'),
-            avg_cpc        = Avg('cpc'),
-        )
-        .order_by('-total_spend')
-    )
-
-    # Portfolio summary
-    totals = campaigns.aggregate(
-        grand_spend  = Sum('total_spend'),
-        grand_sales  = Sum('total_sales'),
-        grand_clicks = Sum('total_clicks'),
-        grand_impr   = Sum('total_impr'),
-        grand_orders = Sum('total_orders'),
-    )
-
-    # Type breakdown (SP / SB / SD)
-    type_breakdown = (
-        PPCCampaignSnapshot.objects
-        .filter(marketplace=mp, date__gte=start, date__lte=today)
-        .values('campaign_type')
-        .annotate(spend=Sum('spend'), sales=Sum('sales_7d'))
-        .order_by('-spend')
-    )
-
-    # Daily PPC trend
-    daily_ppc = (
-        PPCCampaignSnapshot.objects
-        .filter(marketplace=mp, date__gte=start, date__lte=today)
-        .values('date')
-        .annotate(spend=Sum('spend'), sales=Sum('sales_7d'), acos=Avg('acos'))
-        .order_by('date')
-    )
-
-    chart_data = json.dumps({
-        'dates': [str(d['date']) for d in daily_ppc],
-        'spend': [float(d['spend']) for d in daily_ppc],
-        'sales': [float(d['sales']) for d in daily_ppc],
-        'acos':  [float(d['acos']) * 100 for d in daily_ppc],
-    })
-
-    # Get target TACoS
-    target = MonthlyTarget.objects.filter(
-        marketplace=mp, month=today.replace(day=1)
-    ).first()
-
-    ctx = {
-        'campaigns':       campaigns,
-        'totals':          totals,
-        'type_breakdown':  type_breakdown,
-        'chart_data':      chart_data,
-        'marketplace':     mp,
-        'period':          period,
-        'start':           start,
-        'today':           today,
-        'target':          target,
-        'allowed_marketplaces': request.user.allowed_marketplaces or list(settings.AMAZON_MARKETPLACES.keys()),
-    }
-    return render(request, 'dashboard/ppc.html', ctx)
+    from django.shortcuts import redirect
+    from django.urls import reverse
+    mp = request.GET.get('mp')
+    url = reverse('dashboard:campaigns_list')
+    return redirect(f'{url}?mp={mp}' if mp else url)
 
 
 # ── ALERTS ────────────────────────────────────────────────────────────────────

@@ -389,7 +389,28 @@ def w_ads_health(user, cfg):
                      'dp_active': active.get(m, 0), 'dp_failed': failed.get(m, 0)})
     ctl = DaypartControl.get()
     return {'rows': rows, 'execution_enabled': ctl.execution_enabled, 'dry_run': ctl.dry_run,
+            'by_type': ad_type_split(sc),
             'total': {k: s['current'][k] for k in ('ppc', 'ppc_sales', 'acos', 'tacos', 'roas')}}
+
+
+AD_TYPES = {'sp': 'Sponsored Products', 'sb': 'Sponsored Brands', 'sd': 'Sponsored Display', 'ff': 'Full-Funnel'}
+
+
+def ad_type_split(sc) -> list:
+    """Spend, sales and ACoS by ad type for the scope (moved here from the retired PPC Analytics page)."""
+    from apps.dashboard.models import PPCCampaignSnapshot
+    book = _rate_book(sc, sc.start, sc.end)
+    acc = defaultdict(lambda: [0.0, 0.0])
+    for r in (PPCCampaignSnapshot.objects.filter(marketplace__in=sc.mps, date__gte=sc.start, date__lte=sc.end)
+              .values('marketplace', 'date', 'campaign_type').annotate(s=Sum('spend'), v=Sum('sales_7d'))):
+        k = _k(book, r['marketplace'], r['date'])
+        acc[r['campaign_type']][0] += float(r['s'] or 0) * k
+        acc[r['campaign_type']][1] += float(r['v'] or 0) * k
+    total = sum(v[0] for v in acc.values())
+    out = [{'type': t, 'label': AD_TYPES.get(t, t.upper()), 'spend': round(v[0], 2), 'sales': round(v[1], 2),
+            'acos': M._pct(v[0], v[1]), 'share': M._pct(v[0], total)}
+           for t, v in acc.items() if v[0] or v[1]]
+    return sorted(out, key=lambda r: -r['spend'])
 
 
 def w_traffic(user, cfg):
