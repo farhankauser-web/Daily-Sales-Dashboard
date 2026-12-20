@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import defaultdict
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -47,6 +48,82 @@ logger = logging.getLogger(__name__)
 
 
 EMPTY_FINAL_DAYS = 14
+DOC_SPACING = 61.0          # getReportDocument: ~1 per minute per region (SP-API quota)
+
+
+class Pacer:
+    """
+    Per-region (SP-API endpoint) spacing for the two calls Amazon limits to about
+    one a minute: createReport and getReportDocument. Hitting the createReport
+    quota blocks new submissions in that region for the rest of the run; already
+    built reports keep being downloaded, and other regions carry on.
+    """
+    def __init__(self, submit_spacing: float, doc_spacing: float = DOC_SPACING, clock=time.monotonic,
+                 sleep=time.sleep):
+        self.submit_spacing, self.doc_spacing = submit_spacing, doc_spacing
+        self.clock, self.sleep = clock, sleep
+        self.next_submit, self.next_doc, self.blocked = {}, {}, set()
+
+    def _wait(self, table, region, gap):
+        now = self.clock()
+        due = table.get(region, now)
+        if due > now:
+            self.sleep(due - now)
+        table[region] = max(due, now) + gap
+
+    def before_submit(self, region):
+        self._wait(self.next_submit, region, self.submit_spacing)
+
+    def before_download(self, region):
+        self._wait(self.next_doc, region, self.doc_spacing)
+
+    def block(self, region):
+        self.blocked.add(region)
+
+
+def is_rate_limited(exc) -> bool:
+    return '429' in str(exc) or 'QuotaExceeded' in str(exc) or 'TooManyRequests' in str(exc)
+
+
+def resumable_report_id(existing):
+    """
+    Report id to collect instead of requesting a new report: a pending slot, or one
+    that only failed because the download was rate-limited (the report itself is
+    built and still at Amazon).
+    """
+    if not existing or not existing.report_id:
+        return None
+    if existing.status == 'pending':
+        return existing.report_id
+    err = existing.error_message or ''
+    if existing.status == 'failed' and err.startswith('download failed') and is_rate_limited(err):
+        return existing.report_id
+    return None
+
+
+def order_tasks(tasks, pending_keys, region_of=None) -> list:
+    """
+    Already-built reports first (just download them), then new requests newest week
+    first, alternating between marketplaces so no marketplace waits for another's
+    whole backlog. With region_of, regions are interleaved one-for-one so each
+    region's one-a-minute wait overlaps the other's instead of adding to it.
+    """
+    def key(t):
+        mp, kind, asin, sun, _sat, pos = t[0], t[1], t[2], t[3], t[4], t[5]
+        return (0 if (mp, kind, asin, sun) in pending_keys else 1, -sun.toordinal(), pos, mp)
+    ordered = sorted(tasks, key=key)
+    if not region_of:
+        return ordered
+    out = []
+    for phase in (0, 1):                       # built reports, then new requests
+        queues = {}
+        for t in ordered:
+            if (0 if (t[0], t[1], t[2], t[3]) in pending_keys else 1) == phase:
+                queues.setdefault(region_of(t[0]), []).append(t)
+        lists = list(queues.values())
+        for i in range(max((len(q) for q in lists), default=0)):
+            out.extend(q[i] for q in lists if i < len(q))
+    return out
 
 
 def slot_done(existing, week_end, today=None) -> bool:
@@ -112,6 +189,9 @@ class Command(BaseCommand):
                             help='YYYY-MM-DD (must be Sunday). Default: last completed Sun-Sat.')
         parser.add_argument('--rewind', type=int, default=0,
                             help='Include the prior N completed weeks too (default 0).')
+        parser.add_argument('--max-minutes', type=float, default=0,
+                            help='Stop starting new work after this many minutes (0 = no limit). '
+                                 'Lets an hourly cron run finish before the next one.')
         parser.add_argument('--min-lag-days', type=int, default=3,
                             help='Only request weeks that ended at least this many days ago. Amazon '
                                  'publishes a Sun-Sat week a few days after it ends; asking earlier '
@@ -165,6 +245,7 @@ class Command(BaseCommand):
             self.stderr.write(self.style.ERROR('No valid kinds requested.'))
             return
 
+        clients, tasks = {}, []
         for mp in mps:
             cfg = AmazonAPIConfig.objects.filter(marketplace=mp, is_active=True).first()
             if not cfg:
@@ -219,49 +300,54 @@ class Command(BaseCommand):
                 f'\n📊  [{mp.upper()}] ingesting {len(kinds)} BA kind(s) × '
                 f'{len(weeks)} week(s) → {n_reports} report(s) total'))
 
-            client = SPAPIClient(cfg)
-            spacing = max(0.0, opts['submit_spacing'])
-
-            sweep_stopped = False
-            max_per_run  = max(0, opts['max_reports_per_run'])
-            state = {'submits_this_run': 0}
-
+            clients[mp] = SPAPIClient(cfg)
             for sun, sat in weeks:
-                if sweep_stopped: break
                 for kind in kinds:
-                    if sweep_stopped: break
-                    # Brand-level kinds get ONE submit per week with asin=''.
-                    # Per-ASIN kinds iterate the ASIN list.
-                    asin_iter = (asins if BA_REPORT_CONFIGS[kind].get('per_asin', True)
-                                  else [''])
-                    for asin in asin_iter:
-                        if max_per_run and state['submits_this_run'] >= max_per_run:
-                            self.stdout.write(self.style.WARNING(
-                                f'\n🛑  Hit --max-reports-per-run={max_per_run}. '
-                                'Stopping. Remaining slots stay in their current '
-                                'state and the next run picks them up.\n'))
-                            sweep_stopped = True
-                            break
-                        try:
-                            self._process_one(
-                                client=client, mp=mp, kind=kind, asin=asin,
-                                week_start=sun, week_end=sat,
-                                BA_REPORT_CONFIGS=BA_REPORT_CONFIGS,
-                                dm=dm, AdsDataSyncLog=AdsDataSyncLog,
-                                log_sync=log_sync, submit_spacing=spacing,
-                                state=state,
-                            )
-                        except _BAQuotaStopSweep:
-                            self.stdout.write(self.style.WARNING(
-                                '\n🚦  Quota exhausted — stopping this sweep. '
-                                'Remaining slots stay in their current state '
-                                'and the next run picks them up.\n'))
-                            sweep_stopped = True
-                            break
+                    asin_iter = (asins if BA_REPORT_CONFIGS[kind].get('per_asin', True) else [''])
+                    for pos, asin in enumerate(asin_iter):
+                        tasks.append((mp, kind, asin, sun, sat, pos))
 
-            self.stdout.write(self.style.HTTP_INFO(
-                f'  Submits attempted this run: {state["submits_this_run"]}'))
-
+        # ── 5. Process: built reports first, then new requests, paced per region ──
+        pending_keys = set()
+        src_to_kind = {BA_REPORT_CONFIGS[k]['sync_source']: k for k in kinds}
+        for row in (AdsDataSyncLog.objects
+                    .filter(marketplace__in=list(clients), source__in=list(src_to_kind),
+                            status__in=['pending', 'failed'])
+                    .exclude(report_id='').exclude(report_id__isnull=True)):
+            if resumable_report_id(row):
+                pending_keys.add((row.marketplace, src_to_kind[row.source], row.asin, row.date))
+        tasks = order_tasks(tasks, pending_keys, region_of=lambda m: clients[m].endpoint)
+        pacer = Pacer(max(0.0, opts['submit_spacing']))
+        deadline = time.monotonic() + opts['max_minutes'] * 60 if opts['max_minutes'] else None
+        max_per_run = max(0, opts['max_reports_per_run'])
+        submits = defaultdict(int)
+        counts = defaultdict(int)
+        self.stdout.write(self.style.MIGRATE_HEADING(
+            f'\n📊  {len(tasks)} slot(s) across {len(clients)} marketplace(s); '
+            f'{len(pending_keys)} already built at Amazon are collected first'))
+        for mp, kind, asin, sun, sat, _pos in tasks:
+            if deadline and time.monotonic() > deadline:
+                self.stdout.write(self.style.WARNING('\n⏱  Time budget used — the next run continues.'))
+                break
+            client = clients[mp]
+            region = client.endpoint
+            state = {'pacer': pacer, 'region': region,
+                     'may_submit': (region not in pacer.blocked
+                                    and not (max_per_run and submits[mp] >= max_per_run))}
+            try:
+                self._process_one(
+                    client=client, mp=mp, kind=kind, asin=asin, week_start=sun, week_end=sat,
+                    BA_REPORT_CONFIGS=BA_REPORT_CONFIGS, dm=dm, AdsDataSyncLog=AdsDataSyncLog,
+                    log_sync=log_sync, submit_spacing=0, state=state)
+            except Exception as e:                      # one bad slot never ends the run
+                logger.exception('BA slot crashed: %s', e)
+                state['outcome'] = 'crashed'
+            outcome = state.get('outcome') or 'collected'
+            counts[outcome] += 1
+            if state.get('submitted'):           # every createReport call counts, even failed ones
+                submits[mp] += 1
+        self.stdout.write(self.style.HTTP_INFO(
+            f'  Outcomes: {dict(counts)} · submits: {dict(submits)} · regions blocked: {sorted(pacer.blocked)}'))
         self.stdout.write(self.style.SUCCESS('\n✅  BA ingestion sweep complete.\n'))
 
     # ── per-(mp × week × kind × ASIN) processor ─────────────────────────────
@@ -277,32 +363,45 @@ class Command(BaseCommand):
         existing = AdsDataSyncLog.objects.filter(
             marketplace=mp, date=week_start, source=sync_source, asin=asin,
         ).first()
+        state = state if state is not None else {}
+        state['outcome'] = None
+        pacer, region = state.get('pacer'), state.get('region')
         if slot_done(existing, week_end):
+            state['outcome'] = 'done'
             return
 
-        existing_rid = (existing.report_id
-                        if (existing and existing.status == 'pending')
-                        else None)
+        existing_rid = resumable_report_id(existing)
+        if not existing_rid and not state.get('may_submit', True):
+            state['outcome'] = 'held'        # region at quota / per-run cap — next run
+            return
 
         # Resume or submit
         if existing_rid:
             try:
                 meta = client.get_report_status(existing_rid)
             except Exception as e:
+                if is_rate_limited(e):           # keep the built report; retry next run
+                    log_sync(mp, week_start, sync_source, 'pending',
+                             error_message=f'status check throttled: {e}'[:512],
+                             report_id=existing_rid, asin=asin)
+                    state['outcome'] = 'throttled'
+                    return
                 log_sync(mp, week_start, sync_source, 'failed',
                          error_message=f'status check failed: {e}'[:512],
                          report_id=existing_rid, asin=asin)
+                state['outcome'] = 'failed'
                 return
             status = (meta.get('processingStatus') or '').upper()
         else:
             if submit_spacing:
                 time.sleep(submit_spacing)
+            if pacer:
+                pacer.before_submit(region)
             from apps.amazon_api.services import SPAPIClient
             # Count this against --max-reports-per-run BEFORE the network call,
             # so a failed createReport (it still hit Amazon, still consumed an
             # attempt) is counted just like a successful one.
-            if state is not None:
-                state['submits_this_run'] = state.get('submits_this_run', 0) + 1
+            state['submitted'] = True
             # Brand-level reports must pass asin=None (sending '' makes Amazon
             # reject the request); per-ASIN reports send the actual ASIN.
             submit_asin = asin if cfg.get('per_asin', True) else None
@@ -315,12 +414,16 @@ class Command(BaseCommand):
             except SPAPIClient.BAQuotaExceeded as e:
                 # Treat as "retry on the next sweep" — don't crash the run.
                 self.stdout.write(self.style.WARNING(
-                    f'  🚦 [{mp}] {week_start} {kind} {asin}: quota — defer to next sweep'))
+                    f'  🚦 [{mp}] {week_start} {kind} {asin}: createReport quota — '
+                    f'no new requests in {region or "this region"} this run'))
                 log_sync(mp, week_start, sync_source, 'pending',
                          error_message=str(e)[:512], asin=asin)
-                # No bucket left — back off the rest of the sweep for ALL submits.
-                # Without this we'd keep banging on 429s for every remaining ASIN.
-                # The cron will pick up the deferred slots on the next run.
+                # Only new requests in this region stop. Built reports keep being
+                # collected and other regions carry on.
+                if pacer:
+                    pacer.block(region)
+                    state['outcome'] = 'held'
+                    return
                 raise _BAQuotaStopSweep()
             except Exception as e:
                 err = f'{type(e).__name__}: {e}'
@@ -328,7 +431,9 @@ class Command(BaseCommand):
                     f'  ✗ [{mp}] {week_start} {kind} {asin}: {err[:120]}'))
                 log_sync(mp, week_start, sync_source, 'failed',
                          error_message=err[:512], asin=asin)
+                state['outcome'] = 'failed'
                 return
+            state['outcome'] = 'submitted'
             log_sync(mp, week_start, sync_source, 'pending',
                      report_id=rid, asin=asin)
             self.stdout.write(self.style.HTTP_INFO(
@@ -343,6 +448,7 @@ class Command(BaseCommand):
             existing_rid = rid
 
         if status == 'IN_QUEUE' or status == 'IN_PROGRESS':
+            state['outcome'] = state['outcome'] or 'building'
             return  # still pending; next sweep picks it up
         if status == 'CANCELLED':
             log_sync(mp, week_start, sync_source, 'failed',
@@ -354,6 +460,8 @@ class Command(BaseCommand):
             err_msg = 'FATAL (no document)'
             if doc_id:
                 try:
+                    if pacer:
+                        pacer.before_download(region)
                     body = client.download_ba_report(doc_id)
                     if isinstance(body, dict) and body.get('errorDetails'):
                         err_msg = f'FATAL: {body["errorDetails"]}'
@@ -372,11 +480,22 @@ class Command(BaseCommand):
                      error_message='DONE but no reportDocumentId', report_id=existing_rid, asin=asin)
             return
         try:
+            if pacer:
+                pacer.before_download(region)
             data = client.download_ba_report(doc_id)
         except Exception as e:
+            if is_rate_limited(e):
+                # The report is built at Amazon — keep its id and collect it next run
+                # instead of failing the slot and paying for a rebuild.
+                log_sync(mp, week_start, sync_source, 'pending',
+                         error_message=f'download throttled: {e}'[:512],
+                         report_id=existing_rid, asin=asin)
+                state['outcome'] = 'throttled'
+                return
             log_sync(mp, week_start, sync_source, 'failed',
                      error_message=f'download failed: {e}'[:512],
                      report_id=existing_rid, asin=asin)
+            state['outcome'] = 'failed'
             return
         if isinstance(data, dict) and data.get('errorDetails'):
             log_sync(mp, week_start, sync_source, 'failed',
